@@ -5,6 +5,7 @@ import type { WalletBalance } from '@/types/onchain';
 import { assetMappingKey, defiCategoryKey, type AssetLocation } from './assetStockMapping';
 import type { ValuedGoldHolding } from '@/types/gold';
 import { optionContract } from '@/lib/stocks/optionContract';
+import { CRYPTO_CATEGORY_ID, normalizeCryptoSymbol } from './cryptoAssets';
 import { BUNDLED_TOKEN_ICONS } from './tokenIcons';
 export { defiCategoryKey } from './assetStockMapping';
 
@@ -27,6 +28,7 @@ export interface CategoryConfiguration {
   redirects: Record<string, string>;
   defaultCategoryId: string;
   usStockSymbols?: Record<string, string>;
+  cryptoSymbols?: Record<string, string>;
 }
 export interface ClassificationAsset {
   id: string;
@@ -70,6 +72,10 @@ export function resolveUsStockSymbol(config: CategoryConfiguration, id: string, 
   if (resolveAssetCategory(config, id, fallback ?? (knownSymbol ? US_STOCK_CATEGORY_ID : undefined)) !== US_STOCK_CATEGORY_ID) return undefined;
   return config.usStockSymbols?.[id] ?? knownSymbol;
 }
+export function resolveCryptoSymbol(config: CategoryConfiguration, id: string, fallback?: string): string | undefined {
+  if (resolveAssetCategory(config, id, fallback) !== CRYPTO_CATEGORY_ID || !config.cryptoSymbols?.[id]) return undefined;
+  try { return normalizeCryptoSymbol(config.cryptoSymbols[id]); } catch { return undefined; }
+}
 function stockIdentity(market: StockMarket, raw: string): AssetIdentity {
   let symbol = raw.trim().toUpperCase();
   if (market === 'US') symbol = symbol.replace(/\.US$/, '').replaceAll('-', '.');
@@ -99,12 +105,13 @@ export function aggregateAssetCategories(assets: ClassificationAsset[], config: 
     bucket.value += asset.value;
     const label = `${asset.label} · ${asset.source}`;
     const stockSymbol = resolveUsStockSymbol(config, asset.id, asset.nativeStockSymbol, asset.defaultCategoryId);
-    const identity = asset.identity?.type === 'option' ? asset.identity : stockSymbol ? stockIdentity('US', stockSymbol) : asset.identity;
+    const cryptoSymbol = asset.identity?.type === 'option' ? undefined : resolveCryptoSymbol(config, asset.id, asset.defaultCategoryId);
+    const identity = asset.identity?.type === 'option' ? asset.identity : cryptoSymbol ? { type: 'crypto' as const, key: JSON.stringify(['crypto', cryptoSymbol]), label: cryptoSymbol, icon: { symbol: cryptoSymbol } } : stockSymbol ? stockIdentity('US', stockSymbol) : asset.identity;
     const key = identity?.key ?? JSON.stringify(['source', asset.label, asset.source]);
     let byIdentity = details.get(bucket.id);
     if (!byIdentity) { byIdentity = new Map(); details.set(bucket.id, byIdentity); }
     const existing = byIdentity.get(key);
-    const icon = asset.icon ?? (stockSymbol ? { symbol: stockSymbol, market: 'US' as const } : undefined);
+    const icon = cryptoSymbol ? { symbol: cryptoSymbol } : asset.icon ?? (stockSymbol ? { symbol: stockSymbol, market: 'US' as const } : undefined);
     const location = asset.location ?? asset.source;
     if (existing) {
       existing.value += asset.value;
@@ -116,7 +123,7 @@ export function aggregateAssetCategories(assets: ClassificationAsset[], config: 
       else existing.sources!.push({ label: asset.source, value: asset.value });
       if (!existing.locations!.includes(location)) existing.locations!.push(location);
     } else {
-      const detail: AssetCategoryDetail = { id: key, label, assetLabel: identity?.label ?? asset.displayLabel ?? asset.label, ...(asset.aggregateOnly ? { aggregateOnly: true } : {}), ...(asset.displayLabel ? { displayLabel: asset.displayLabel } : {}), ...(icon ? { icon } : {}), value: asset.value, sources: [{ label: asset.source, value: asset.value }], locations: [location] };
+      const detail: AssetCategoryDetail = { id: key, label, assetLabel: identity?.label ?? asset.displayLabel ?? asset.label, ...(asset.aggregateOnly ? { aggregateOnly: true } : {}), ...((cryptoSymbol ?? asset.displayLabel) ? { displayLabel: cryptoSymbol ?? asset.displayLabel } : {}), ...(icon ? { icon } : {}), value: asset.value, sources: [{ label: asset.source, value: asset.value }], locations: [location] };
       bucket.details.push(detail); byIdentity.set(key, detail);
     }
   }

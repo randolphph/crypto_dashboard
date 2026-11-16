@@ -1,6 +1,7 @@
 import { fetchOkxBalances } from '@/lib/exchanges/okx';
 import { fetchPrices } from '@/lib/prices';
 import { enforceRateLimit } from '@/lib/http/guards';
+import { mergeAcquisitionCosts } from '@/lib/portfolio/acquisitionCost';
 import type { AssetBalance } from '@/types/common';
 import { MIN_ASSET_USD_VALUE } from '@/lib/portfolio/assetDust';
 
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
     for (const balance of balances) {
       const existing = byAsset.get(balance.asset);
       if (existing) {
+        existing.acquisitionCost = mergeAcquisitionCosts(existing.acquisitionCost, balance.acquisitionCost);
         existing.amount += balance.amount;
         existing.usdValue += balance.usdValue;
         if (balance.valuationIncomplete) existing.valuationIncomplete = true;

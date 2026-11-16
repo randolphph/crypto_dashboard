@@ -1,5 +1,6 @@
 import 'server-only';
 import crypto from 'crypto';
+import { quantitiesMatch } from '@/lib/portfolio/acquisitionCost';
 import type { AssetBalance } from '@/types/common';
 import { fetchWithTimeout } from '@/lib/http/fetch';
 
@@ -53,6 +54,8 @@ interface OkxBalanceResponse {
       frozenBal: string;
       eq: string;
       eqUsd: string;
+      spotBal?: string;
+      openAvgPx?: string;
     }>;
   }>;
 }
@@ -143,6 +146,10 @@ export async function fetchOkxBalances(
       // eqUsd is its USD valuation. Available balance is only a subset.
       amount: balanceNumber(d.eq),
       usdValue: balanceNumber(d.eqUsd),
+      // This cost covers spotBal in the trading account, not Earn/funding equity.
+      ...(Number(d.openAvgPx) > 0 && Number(d.spotBal) > 0 && (Number(d.spotBal) <= Number(d.eq) || quantitiesMatch(Number(d.spotBal), Number(d.eq))) ? {
+        acquisitionCost: { source: 'okx' as const, quantity: Number(d.spotBal), costUsd: Number(d.openAvgPx) * Number(d.spotBal), updatedAt: Date.now(), note: 'OKX 交易账户现货平均成本，不含资金和理财账户' },
+      } : {}),
     }))
     .filter((b) => b.amount > 0);
 

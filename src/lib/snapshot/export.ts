@@ -20,6 +20,11 @@ function isStable(asset: string): boolean {
 }
 
 interface SpotHolding {
+  entryPrice?: number;
+  costSource?: PositionSnapshot['costSource'];
+  costUsd?: number;
+  pnlUsd?: number;
+  pnlPct?: number;
   account?: string;
   symbol: string;
   qty: number;
@@ -40,7 +45,7 @@ interface PerpHolding {
 }
 
 interface StockHolding {
-  costSource?: 'manual';
+  costSource?: 'manual' | 'okx' | 'binance-trades';
   costUsd?: number;
   underlyingShares?: number;
   sharesPerUnit?: number;
@@ -264,6 +269,8 @@ function pushPerp(p: PositionSnapshot, v: VenueExport): void {
 function pushSpot(p: PositionSnapshot, v: VenueExport): void {
   v.spotNonStable ??= [];
   v.spotNonStable.push({
+    entryPrice: p.entryPrice, costSource: p.costSource, costUsd: p.costUsd,
+    pnlUsd: p.pnlUsd, pnlPct: p.pnlUsd !== undefined && p.costUsd !== undefined && p.costUsd > 0 ? p.pnlUsd / p.costUsd * 100 : undefined,
     account: p.account,
     symbol: p.symbol,
     qty: p.qty,
@@ -514,7 +521,9 @@ export function snapshotToAiJson(snapshot: SnapshotPayload): AiSnapshotExport {
   }
 
   const notes: string[] = [];
-  if (snapshot.positions.some(p => p.costSource === 'manual')) notes.push('costSource=manual 的买入价由用户填写；costUsd 为按当前持仓数量计算的成本，underlyingShares 为按用户填写的换算比例或股数计算的对应股票数量。估值仍来自原平台。');
+  if (snapshot.positions.some(p => p.costSource === 'binance-trades')) notes.push('costSource=binance-trades 为可获取成交记录的移动加权估算；美元稳定币按 1 USD 折算，转入、兑换及其他币种手续费可能影响准确性。');
+  if (snapshot.positions.some(p => p.costSource === 'okx')) notes.push('costSource=okx 为 OKX 交易账户平均成本；仅在成本覆盖当前整笔持仓时导出成本及盈亏。');
+  if (snapshot.positions.some(p => p.costSource === 'manual')) notes.push('costSource=manual 的买入价由用户填写；costUsd 为按当前持仓数量计算的成本，有 underlyingShares 时，其为按用户填写的换算比例或股数计算的对应股票数量。估值仍来自原平台。');
   if (snapshot.gold?.length) notes.push('黄金按 valuationBasis 标示估值口径：spot 为现货参考市值（sina-sge 是国内上金所 Au99.99 人民币/克报价，sge-daily 是上金所官方每日收盘价，gold-api 为旧国际报价），cost 为历史成本估值；报价来源与时间见各持仓。黄金不计入隐含现金，成本和盈亏按快照汇率折算。');
   if (oldFormatCount > 0) {
     notes.push(

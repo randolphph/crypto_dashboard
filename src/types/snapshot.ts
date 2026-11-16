@@ -36,7 +36,7 @@ export interface PositionSnapshot {
   // Cost basis / average entry from the API, or an explicitly marked manual
   // cost for a tagged stock holding. Token entry prices retain token units.
   entryPrice?: number;
-  costSource?: 'manual';
+  costSource?: 'manual' | 'okx' | 'binance-trades';
   costUsd?: number;
   underlyingShares?: number;
   sharesPerUnit?: number;

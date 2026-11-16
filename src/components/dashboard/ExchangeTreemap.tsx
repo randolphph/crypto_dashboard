@@ -10,6 +10,7 @@ import { formatCrypto, formatUsd } from '@/lib/format';
 import { CHART_SERIES } from '@/lib/theme/colors';
 import type { buildExchangeTreemap, ExchangeTreeNode } from '@/lib/portfolio/exchangeTreemap';
 import { assetIconSource } from '@/lib/portfolio/assetIconSource';
+import { valueAcquisitionCost, COST_SOURCE_LABEL, formatCostPriceUsd } from '@/lib/portfolio/acquisitionCost';
 import type { AssetBalance } from '@/types/common';
 
 registerECharts([TreemapChart, TooltipComponent, AriaComponent, SVGRenderer, LabelLayout]);
@@ -150,7 +151,12 @@ export function ExchangeTreemap(props: Props) {
           const image = loadIcon(balance);
           const icon = image ? `<img src="${escape(image.src)}" alt="" width="16" height="16" style="width:16px;height:16px;border-radius:50%;flex-shrink:0">`
             : `<span style="display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;border-radius:50%;font-size:10px;border:1px solid currentColor">${escape((balance.asset.replace(/[^A-Za-z0-9]/g, '')[0] ?? '?').toUpperCase())}</span>`;
-          return `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:6px"><span style="display:inline-flex;align-items:center;gap:6px">${icon}${escape(balance.asset)} · ${amount}</span><span>${money(balance.usdValue)}</span></div>`;
+          const cost = valueAcquisitionCost(balance);
+          const stockCost = balance.stockCost;
+          const price = stockCost?.buyPriceUsd ?? cost?.averagePriceUsd;
+          const pnl = stockCost?.pnlUsd ?? cost?.pnlUsd;
+          const detail = price !== undefined ? `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:4px;font-size:11px;opacity:.8"><span>${escape(stockCost ? '手动成本' : COST_SOURCE_LABEL[cost!.source])}${cost && !cost.complete && !stockCost ? ' · 部分' : ''} ${hidden ? '****' : formatCostPriceUsd(price)}</span><span>浮盈亏 ${pnl === null || pnl === undefined ? '—' : money(pnl)}</span></div>` : balance.costUnavailableReason ? `<div style="margin-top:4px;font-size:11px;opacity:.8">成本未获取，明细可查看原因</div>` : '';
+          return `<div style="display:flex;justify-content:space-between;gap:16px;margin-top:6px"><span style="display:inline-flex;align-items:center;gap:6px">${icon}${escape(balance.asset)} · ${amount}</span><span>${money(balance.usdValue)}</span></div>${detail}`;
         }).join('');
         return `<div data-exchange-tree-tooltip="${escape(exchange)}"><div style="font-weight:600;overflow-wrap:anywhere">${escape(path)}</div><div style="margin-top:6px;font-weight:600">${money(node.value)} <span style="font-weight:400">· 占图中资产 ${share(node.value)}</span></div>${rows}${node.balances.length > 8 ? '<div style="margin-top:8px">其余标的可在明细中查看</div>' : ''}</div>`;
       };

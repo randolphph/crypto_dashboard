@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { CATEGORY_PALETTE, DEFAULT_ASSET_CATEGORIES, US_STOCK_CATEGORY, US_STOCK_CATEGORY_ID, GOLD_CATEGORY, GOLD_CATEGORY_ID, type CategoryConfiguration } from '@/lib/portfolio/assetCategories';
+import { normalizeCryptoSymbol, CRYPTO_CATEGORY_ID } from '@/lib/portfolio/cryptoAssets';
 import { normalizeStockSymbol } from '@/lib/portfolio/assetStockMapping';
 
 interface AssetCategoryState extends CategoryConfiguration {
@@ -8,6 +9,7 @@ interface AssetCategoryState extends CategoryConfiguration {
   renameCategory: (id: string, name: string) => void;
   deleteCategory: (id: string, replacementId: string) => void;
   assignCategory: (assetId: string, categoryId: string, stockSymbol?: string) => void;
+  assignCryptoAsset: (assetId: string, symbol?: string) => void;
   resetAssignment: (assetId: string) => void;
   setDefaultCategory: (id: string) => void;
 }
@@ -19,7 +21,7 @@ function validName(name: string, state: CategoryConfiguration, except?: string) 
 }
 export const useAssetCategoryStore = create<AssetCategoryState>()(persist((set) => ({
   categories: DEFAULT_ASSET_CATEGORIES,
-  assignments: {}, redirects: {}, defaultCategoryId: 'cash', usStockSymbols: {},
+  assignments: {}, redirects: {}, defaultCategoryId: 'cash', usStockSymbols: {}, cryptoSymbols: {},
   addCategory: (name) => set((state) => ({ categories: [...state.categories, { id: crypto.randomUUID(), name: validName(name, state), color: CATEGORY_PALETTE[state.categories.length % CATEGORY_PALETTE.length] }] })),
   renameCategory: (id, name) => set((state) => {
     const value = validName(name, state, id);
@@ -41,13 +43,20 @@ export const useAssetCategoryStore = create<AssetCategoryState>()(persist((set) 
     }
     return { assignments: { ...state.assignments, [assetId]: categoryId } };
   }),
-  resetAssignment: (assetId) => set((state) => ({ assignments: Object.fromEntries(Object.entries(state.assignments).filter(([key]) => key !== assetId)) })),
+  assignCryptoAsset: (assetId, value) => set(state => {
+    if (!state.categories.some(category => category.id === CRYPTO_CATEGORY_ID)) throw new Error('加密资产分类不存在');
+    const cryptoSymbols = { ...state.cryptoSymbols };
+    if (value?.trim()) cryptoSymbols[assetId] = normalizeCryptoSymbol(value);
+    else delete cryptoSymbols[assetId];
+    return { assignments: { ...state.assignments, [assetId]: CRYPTO_CATEGORY_ID }, cryptoSymbols };
+  }),
+  resetAssignment: (assetId) => set((state) => ({ assignments: Object.fromEntries(Object.entries(state.assignments).filter(([key]) => key !== assetId)), cryptoSymbols: Object.fromEntries(Object.entries(state.cryptoSymbols ?? {}).filter(([key]) => key !== assetId)) })),
   setDefaultCategory: (id) => set((state) => {
     if (id === US_STOCK_CATEGORY_ID) throw new Error('美股需逐项关联代码，不能用作通用默认分类');
     if (!state.categories.some((c) => c.id === id)) throw new Error('分类不存在');
     return { defaultCategoryId: id };
   }),
-}), { name: 'crypto-dashboard-asset-categories', version: 3,
+}), { name: 'crypto-dashboard-asset-categories', version: 4,
   migrate: (persisted) => {
     const state = persisted as CategoryConfiguration;
     const categories = state.categories ?? DEFAULT_ASSET_CATEGORIES;
@@ -67,7 +76,7 @@ export const useAssetCategoryStore = create<AssetCategoryState>()(persist((set) 
     } catch { /* Invalid legacy metadata must not prevent category hydration. */ }
     const withStocks = existing ? categories.map((entry) => entry.id === existing.id ? { ...entry, id: US_STOCK_CATEGORY_ID } : entry) : [...categories, US_STOCK_CATEGORY];
     const withGold = existingGold ? withStocks.map(entry => entry.id === existingGold.id ? { ...entry, id: GOLD_CATEGORY_ID } : entry) : [...withStocks, GOLD_CATEGORY];
-    return { ...state, categories: withGold, usStockSymbols,
+    return { ...state, categories: withGold, usStockSymbols, cryptoSymbols: state.cryptoSymbols ?? {},
       assignments,
       redirects: { ...state.redirects, ...(existing && existing.id !== US_STOCK_CATEGORY_ID ? { [existing.id]: US_STOCK_CATEGORY_ID } : {}), ...(existingGold && existingGold.id !== GOLD_CATEGORY_ID ? { [existingGold.id]: GOLD_CATEGORY_ID } : {}) },
       defaultCategoryId: state.defaultCategoryId === existing?.id ? categories.find((entry) => entry.id !== existing?.id)?.id ?? 'cash' : state.defaultCategoryId === existingGold?.id ? GOLD_CATEGORY_ID : state.defaultCategoryId ?? 'cash',

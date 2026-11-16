@@ -1,3 +1,6 @@
+import { useBinanceCosts } from './useBinanceCosts';
+import { attachExchangeCosts } from '@/lib/portfolio/exchangeCost';
+import { useManualExchangeCostStore } from '@/stores/manualExchangeCostStore';
 import { useQuery } from '@tanstack/react-query';
 import { useDashboardStore } from '@/stores/dashboardStore';
 import { useApiKeyStore } from '@/stores/apiKeyStore';
@@ -23,6 +26,7 @@ export function useExchangeData(exchange: 'binance' | 'okx' | 'deribit') {
   const bootstrapping = useVaultStore((s) => s.status === 'pending');
   const mappings = useAssetStockMappingStore((s) => s.mappings);
   const categoryConfig = useAssetCategoryStore();
+  const exchangeManualCosts = useManualExchangeCostStore(s => s.costs);
   const manualCosts = useManualStockCostStore(s => s.costs);
 
   const query = useQuery({
@@ -44,6 +48,11 @@ export function useExchangeData(exchange: 'binance' | 'okx' | 'deribit') {
     refetchOnMount: 'always',
     refetchInterval: refreshInterval > 0 ? refreshInterval * 1000 : false,
   });
-  const data = useMemo(() => query.data && exchange !== 'deribit' ? annotateExchange(query.data, exchange, mappings, (id, known) => resolveUsStockSymbol(categoryConfig, id, known), manualCosts) : query.data, [query.data, exchange, mappings, categoryConfig, manualCosts]);
+  const automatic = useBinanceCosts(exchange === 'binance' ? query.data : undefined);
+  const data = useMemo(() => {
+    if (!query.data || exchange === 'deribit') return query.data;
+    const annotated = annotateExchange(query.data, exchange, mappings, (id, known) => resolveUsStockSymbol(categoryConfig, id, known), manualCosts);
+    return attachExchangeCosts(annotated, exchange, wallet, exchangeManualCosts, automatic);
+  }, [query.data, exchange, mappings, categoryConfig, manualCosts, wallet, exchangeManualCosts, automatic]);
   return { ...query, data };
 }

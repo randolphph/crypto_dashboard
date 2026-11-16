@@ -209,3 +209,27 @@ test('OKX merged holdings retain incomplete valuation when only one account part
   assert.equal(data.totalUsdValue, .5, 'only the known part contributes to totals');
   assert.equal(data.dataQuality.complete, false);
 });
+
+test('OKX reads the official average spot cost without confusing it with cumulative cost or Earn balances', async () => {
+  const client = okxClient([{ ccy: 'BTC', eq: '1', eqUsd: '90000', spotBal: '1', openAvgPx: '60000', accAvgPx: '40000' }], [{ ccy: 'BTC', bal: '1' }], { '/api/v5/finance/savings/balance': { code: '0', data: [{ ccy: 'BTC', amt: '1' }] } });
+  const result = await client.fetchOkxBalances('key', 'secret', 'passphrase');
+  assert.equal(result.balances[0].acquisitionCost.costUsd, 60000);
+  assert.equal(result.balances[0].acquisitionCost.quantity, 1);
+  assert.equal(result.balances[1].acquisitionCost, undefined);assert.equal(result.balances[2].acquisitionCost, undefined);
+  assert.equal(client.requests.length, 3, 'no extra upstream request for official costs');
+});
+
+test('OKX route retains partial cost coverage when merging spot, funding and savings quantities', async () => {
+  const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
+      { asset: 'BTC', amount: 1, usdValue: 90000, acquisitionCost: { source: 'okx', quantity: 1, costUsd: 60000, updatedAt: 1 } },
+      { asset: 'BTC', amount: 1, usdValue: 0 },
+    ], errors: [] }) },
+    '@/lib/prices': { fetchPrices: async () => ({ BTC: 90000 }) },
+    '@/lib/http/guards': { enforceRateLimit: async () => null },
+  });
+  const data = await (await GET(new Request('http://localhost/api/exchanges/okx', { headers: { 'x-okx-api-key': 'k', 'x-okx-api-secret': 's', 'x-okx-passphrase': 'p' } }))).json();
+  assert.equal(data.balances[0].amount, 2);assert.equal(data.balances[0].usdValue, 180000);
+  assert.equal(data.balances[0].acquisitionCost.quantity, 1);assert.equal(data.balances[0].acquisitionCost.costUsd, 60000);
+  assert.equal(data.dataQuality.complete, true);
+});

@@ -5,6 +5,7 @@ import type {
 } from '@/types/snapshot';
 import type { StocksData } from '@/types/stocks';
 import type { WalletBalance } from '@/types/onchain';
+import { valueAcquisitionCost, type AcquisitionCost } from './acquisitionCost';
 import type { StockCostValuation } from './manualStockCost';
 
 // Loose shapes — these come from /api/exchanges/* JSON responses and we only
@@ -17,6 +18,7 @@ interface AssetBalanceLike {
   dedupedToDefi?: boolean;
   stockSymbol?: string;
   stockCost?: StockCostValuation;
+  acquisitionCost?: AcquisitionCost;
   valuationIncomplete?: boolean;
 }
 
@@ -113,6 +115,7 @@ function flattenBinance(data: BinanceAllDataLike | undefined): PositionSnapshot[
         priceLocal: asPrice(b.amount, b.usdValue),
         currency: 'USD',
         valueUsd: b.usdValue,
+        ...(isCashAccount ? acquisitionSnapshotFields(b) : {}),
         ...(b.stockSymbol && isCashAccount ? stockSnapshotFields(b) : {}),
       });
     }
@@ -161,6 +164,7 @@ function flattenOkx(data: OkxDataLike | undefined): PositionSnapshot[] {
         priceLocal: asPrice(b.amount, b.usdValue),
         currency: 'USD',
         valueUsd: b.usdValue,
+        ...acquisitionSnapshotFields(b),
         ...(b.stockSymbol ? stockSnapshotFields(b) : {}),
       };
     });
@@ -294,6 +298,13 @@ function flattenOnchain(wallets: WalletBalance[] | undefined): PositionSnapshot[
     }
   }
   return out;
+}
+
+function acquisitionSnapshotFields(balance: AssetBalanceLike): Partial<PositionSnapshot> {
+  const cost = valueAcquisitionCost(balance);
+  if (!cost?.complete) return {};
+  return { entryPrice: cost.averagePriceUsd, costSource: cost.source, costUsd: cost.costUsd,
+    pnlUsd: cost.pnlUsd ?? undefined, pnlLocal: cost.pnlUsd ?? undefined };
 }
 
 function stockSnapshotFields(balance: AssetBalanceLike & { chainId?: string; tokenAddress?: string }): Partial<PositionSnapshot> {

@@ -12,7 +12,7 @@ function signQuery(queryString: string, secret: string): string {
   return crypto.createHmac('sha256', secret).update(queryString).digest('hex');
 }
 
-async function binanceRequest(
+export async function binanceRequest(
   baseUrl: string,
   path: string,
   apiKey: string,

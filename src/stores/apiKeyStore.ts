@@ -34,6 +34,7 @@ export interface ApiKeys {
 }
 
 interface ApiKeyState extends ApiKeys {
+  binanceRevision: number;
   setKeys: (partial: Partial<ApiKeys>) => void;
   clearAll: () => void;
   getHeaders: () => Record<string, string>;
@@ -76,8 +77,9 @@ export function extractApiKeys(state: ApiKeys): ApiKeys {
 
 export const useApiKeyStore = create<ApiKeyState>((set, get) => ({
   ...emptyKeys,
-  setKeys: (partial) => set(partial),
-  clearAll: () => set(emptyKeys),
+  binanceRevision: 0,
+  setKeys: (partial) => set(state => ({ ...partial, binanceRevision: state.binanceRevision + ((['binanceApiKey', 'binanceApiSecret', 'binanceTradeSymbols'] as const).some(key => partial[key] !== undefined && partial[key] !== state[key]) ? 1 : 0) })),
+  clearAll: () => set(state => ({ ...emptyKeys, binanceRevision: state.binanceRevision + 1 })),
   getHeaders: () => {
     const s = get();
     const h: Record<string, string> = {};

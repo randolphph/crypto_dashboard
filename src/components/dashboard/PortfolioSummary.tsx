@@ -18,7 +18,10 @@ import type { HistoryRecording } from '@/lib/portfolio/history';
 import { SourceIcon } from './SourceIcon';
 import { AssetAllocationPie } from './AssetAllocationPie';
 import { AssetCategorySelect } from './AssetCategorySelect';
-import { customCategoryKey, type ClassificationAsset } from '@/lib/portfolio/assetCategories';
+import { useAssetCategoryStore } from '@/stores/assetCategoryStore';
+import { tokenIconUrl } from '@/lib/portfolio/assetIconSource';
+import { TokenIcon } from './TokenIcon';
+import { customCategoryKey, resolveCryptoSymbol, type ClassificationAsset } from '@/lib/portfolio/assetCategories';
 import { AnimatedAmount } from './AnimatedAmount';
 
 interface BreakdownItem {
@@ -159,12 +162,13 @@ function CustomAssetItem({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const cryptoSymbol = useAssetCategoryStore(state => resolveCryptoSymbol(state, customCategoryKey(asset.id)));
   return (
     <div data-account-item={asset.name} data-custom-account className="group relative flex max-w-full min-w-0 flex-col gap-0.5">
       <div className="flex h-5 min-w-0 items-center gap-1.5">
-        <SourceIcon label={asset.name} kind="other" />
+        <>{cryptoSymbol ? <TokenIcon symbol={cryptoSymbol} src={tokenIconUrl(cryptoSymbol)} size={16} /> : <SourceIcon label={asset.name} kind="other" />}</>
         <p className="min-w-0 max-w-40 truncate text-xs text-muted-foreground" title={asset.name}>{asset.name}</p>
-        <AssetCategorySelect assetId={customCategoryKey(asset.id)} label={asset.name} compact />
+        <AssetCategorySelect assetId={customCategoryKey(asset.id)} label={asset.name} nativeCryptoSymbol={asset.name} compact />
         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           <button aria-label={`编辑 ${asset.name}`} onClick={onEdit} className="text-muted-foreground hover:text-foreground">
             <Pencil className="h-2.5 w-2.5" />

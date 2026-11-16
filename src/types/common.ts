@@ -1,3 +1,4 @@
+import type { AcquisitionCost } from '@/lib/portfolio/acquisitionCost';
 import type { StockCostValuation } from '@/lib/portfolio/manualStockCost';
 
 export interface AssetBalance {
@@ -17,6 +18,8 @@ export interface AssetBalance {
   // User classification, applied to live/cached balances at read time.
   stockSymbol?: string;
   stockCost?: StockCostValuation;
+  acquisitionCost?: AcquisitionCost;
+  costUnavailableReason?: string;
 }
 
 export interface ExchangeData {

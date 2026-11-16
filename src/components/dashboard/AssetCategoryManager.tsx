@@ -79,7 +79,7 @@ export function AssetCategoryManager({ assets }: { assets: ClassificationAsset[]
           <p className="text-xs text-muted-foreground">{filtered.length} 项 · 负债单独计入净资产，不计入资产分布；合约账户按净值计入，合约名义金额和 DeFi 底层明细不重复计算。</p>
           {filtered.map((asset) => <div key={asset.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
             <div className="min-w-0 flex-1"><p className="break-words">{asset.label}</p><p className="text-xs text-muted-foreground">{asset.source} · {fmtUsd(asset.value)}</p></div>
-            <div className="flex items-center gap-1"><AssetCategorySelect assetId={asset.id} label={`${asset.label} ${asset.source}`} defaultCategoryId={asset.defaultCategoryId} nativeStockSymbol={asset.nativeStockSymbol} />{config.assignments[asset.id] && <button className="text-xs text-muted-foreground underline" aria-label={`恢复 ${asset.label} 的默认分类`} onClick={() => apply(() => config.resetAssignment(asset.id))}>重置</button>}</div>
+            <div className="flex items-center gap-1"><AssetCategorySelect assetId={asset.id} label={`${asset.label} ${asset.source}`} defaultCategoryId={asset.defaultCategoryId} nativeStockSymbol={asset.nativeStockSymbol} nativeCryptoSymbol={asset.identity?.type === 'crypto' ? asset.identity.label : undefined} />{config.assignments[asset.id] && <button className="text-xs text-muted-foreground underline" aria-label={`恢复 ${asset.label} 的默认分类`} onClick={() => apply(() => config.resetAssignment(asset.id))}>重置</button>}</div>
           </div>)}
           {filtered.length === 0 && <p className="py-5 text-center text-sm text-muted-foreground">没有匹配的资产</p>}
         </div>}

@@ -1,5 +1,6 @@
 'use client';
 
+import { COST_SOURCE_LABEL, validAcquisitionCost, type AcquisitionCost } from '@/lib/portfolio/acquisitionCost';
 import { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { useManualStockCostStore } from '@/stores/manualStockCostStore';
@@ -9,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 
-export function StockCostPnl({ cost }: { cost?: StockCostValuation }) {
+export function StockCostPnl({ cost }: { cost?: Pick<StockCostValuation, 'pnlUsd' | 'pnlPct'> }) {
   const { fmtUsd, percentHidden } = usePrivacyFormat();
   if (!cost || cost.pnlUsd === null) return <span className="text-muted-foreground">—</span>;
   return <span className={cost.pnlUsd >= 0 ? 'text-positive' : 'text-negative'}>
@@ -18,8 +19,8 @@ export function StockCostPnl({ cost }: { cost?: StockCostValuation }) {
   </span>;
 }
 
-export function StockCostEditor({ assetId, symbol, label, amount, valueUsd, incomplete = false, protocol = false }: {
-  assetId: string; symbol: string; label: string; amount?: number; valueUsd: number; incomplete?: boolean; protocol?: boolean;
+export function StockCostEditor({ assetId, symbol, label, amount, valueUsd, incomplete = false, protocol = false, autoCost }: {
+  assetId: string; symbol: string; label: string; amount?: number; valueUsd: number; incomplete?: boolean; protocol?: boolean; autoCost?: AcquisitionCost;
 }) {
   const record = useManualStockCostStore(s => s.costs[assetId]);
   const saved = record?.symbol === symbol ? record : undefined;
@@ -28,10 +29,10 @@ export function StockCostEditor({ assetId, symbol, label, amount, valueUsd, inco
   const [open, setOpen] = useState(false), [price, setPrice] = useState(''), [ratio, setRatio] = useState('1'), [quantity, setQuantity] = useState(''), [error, setError] = useState('');
   const draft = { symbol, buyPriceUsd: price.trim() ? Number(price) : NaN, sharesPerUnit: protocol ? 1 : ratio.trim() ? Number(ratio) : NaN, ...(protocol ? { quantity: quantity.trim() ? Number(quantity) : NaN } : {}) };
   const preview = valueManualStockCost(draft, symbol, amount, valueUsd, incomplete);
-  const begin = () => { setPrice(saved ? String(saved.buyPriceUsd) : ''); setRatio(String(saved?.sharesPerUnit ?? 1)); setQuantity(saved?.quantity !== undefined ? String(saved.quantity) : ''); setError(''); setOpen(true); };
+  const begin = () => { setPrice(saved ? String(saved.buyPriceUsd) : validAcquisitionCost(autoCost) ? String(autoCost.costUsd / autoCost.quantity) : ''); setRatio(String(saved?.sharesPerUnit ?? 1)); setQuantity(saved?.quantity !== undefined ? String(saved.quantity) : ''); setError(''); setOpen(true); };
   return <>
     <button type="button" aria-label={`设置 ${label} 买入价`} onClick={begin} className="inline-flex items-center justify-center gap-1 rounded px-1 py-0.5 text-xs tabular-nums text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {saved ? fmtUsd(saved.buyPriceUsd) : '填写买入价'}<Pencil className="h-3 w-3" />
+      {saved ? fmtUsd(saved.buyPriceUsd) : validAcquisitionCost(autoCost) ? <span title={COST_SOURCE_LABEL[autoCost.source]}>{fmtUsd(autoCost.costUsd / autoCost.quantity)}</span> : '填写买入价'}<Pencil className="h-3 w-3" />
     </button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
