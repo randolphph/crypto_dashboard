@@ -1,4 +1,5 @@
 import { fetchOkxBalances } from '@/lib/exchanges/okx';
+import { fetchOkxSpotPrices } from '@/lib/exchanges/okxPrices';
 import { fetchPrices } from '@/lib/prices';
 import { enforceRateLimit } from '@/lib/http/guards';
 import { mergeAcquisitionCosts } from '@/lib/portfolio/acquisitionCost';
@@ -29,14 +30,17 @@ export async function GET(request: Request) {
     const needsPrice = balances.filter((b) => b.usdValue === 0);
     const missingPrices: string[] = [];
     if (needsPrice.length > 0) {
-      const prices = await fetchPrices([...new Set(needsPrice.map((b) => b.asset))]);
-      for (const b of balances) {
-        if (b.usdValue === 0) {
-          b.usdValue = b.amount * (prices[b.asset] ?? 0);
-          if (!(prices[b.asset] > 0)) {
-            missingPrices.push(b.asset);
-            b.valuationIncomplete = true;
-          }
+      const assets = [...new Set(needsPrice.map((b) => b.asset))];
+      const prices = await fetchPrices(assets);
+      const missing = assets.filter(asset => !(Number.isFinite(prices[asset]) && prices[asset] > 0));
+      const spotPrices = await fetchOkxSpotPrices(missing);
+      for (const balance of needsPrice) {
+        const price = spotPrices[balance.asset] ?? prices[balance.asset];
+        if (Number.isFinite(price) && price > 0) {
+          balance.usdValue = balance.amount * price;
+        } else {
+          missingPrices.push(balance.asset);
+          balance.valuationIncomplete = true;
         }
       }
     }

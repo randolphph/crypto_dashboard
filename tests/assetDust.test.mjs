@@ -6,6 +6,7 @@ const guards = { enforceRateLimit: async () => null };
 
 test('OKX filters below $1 after merging the same currency, preserving $1 and $1–$10 holdings', async () => {
   const load = createTsLoader({
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => assert.fail('already valued') },
     '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
       { asset: 'DUST', amount: 1, usdValue: .99 },
       { asset: 'MERGED', amount: .4, usdValue: .4 },

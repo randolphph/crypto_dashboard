@@ -72,6 +72,7 @@ test('USDG funding balances have a dollar price without an external ticker reque
 
 test('OKX route prices funding balances and combines currencies before the value filter', async () => {
   const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => ({}) },
     '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
       { asset: 'BTC', amount: 0.00005, usdValue: 5 },
       { asset: 'BTC', amount: 0.0001, usdValue: 0 },
@@ -144,6 +145,7 @@ test('route includes Earn in totals and classification once, sharing prices acro
   ] } });
   const priceCalls = [];
   const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => ({}) },
     '@/lib/exchanges/okx': client,
     '@/lib/prices': { fetchPrices: async (symbols) => { priceCalls.push(symbols); return { USDT: 1, BTC: 100000 }; } },
     '@/lib/http/guards': { enforceRateLimit: async () => null },
@@ -171,8 +173,44 @@ function okxRequest() {
   });
 }
 
+test('OKX values XMU funding and Earn balances with its own XMU-USDT spot ticker', async () => {
+  const client = okxClient([
+    { ccy: 'XMU', eq: '1', eqUsd: '725' },
+  ], [{ ccy: 'XMU', bal: '0.5' }], {
+    [savingsPath]: { code: '0', data: [{ ccy: 'XMU', amt: '0.25' }, { ccy: 'UNKNOWN', amt: '1' }] },
+  });
+  let tickerCalls = 0;
+  const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    'server-only': {},
+    '@/lib/exchanges/okx': client,
+    '@/lib/prices': { fetchPrices: async () => ({ XMU: 0 }) },
+    '@/lib/http/guards': { enforceRateLimit: async () => null },
+    '@/lib/http/fetch': { fetchWithTimeout: async (url, options) => {
+      tickerCalls++;
+      assert.equal(url, 'https://www.okx.com/api/v5/market/tickers?instType=SPOT');
+      assert.equal(options.headers, undefined);
+      return Response.json({ code: '0', data: [
+        { instId: 'XMU-USDT', last: '720' },
+        { instId: 'MU-USDT', last: '760' },
+        { instId: 'UNKNOWN-USDT-SWAP', last: '100' },
+        { instId: 'UNKNOWN-USDT', last: '0' },
+      ] });
+    } },
+  });
+  const response = await GET(okxRequest());
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.deepEqual(data.balances.find(b => b.asset === 'XMU'), { asset: 'XMU', amount: 1.75, usdValue: 1265 });
+  assert.deepEqual(data.dataQuality.errors, ['Price unavailable: UNKNOWN']);
+  assert.equal(data.totalUsdValue, 1265);
+  assert.equal(tickerCalls, 1);
+  await GET(okxRequest());
+  assert.equal(tickerCalls, 1, 'reuse the public market snapshot across refreshes');
+});
+
 test('route exposes savings failure and missing prices as incomplete without dropping known balances', async () => {
   const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => ({}) },
     '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
       { asset: 'USDT', amount: 100, usdValue: 100 },
       { asset: 'UNKNOWN', amount: 10, usdValue: 0 },
@@ -194,6 +232,7 @@ test('route exposes savings failure and missing prices as incomplete without dro
 
 test('OKX merged holdings retain incomplete valuation when only one account part has a quote', async () => {
   const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => ({}) },
     '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
       { asset: 'BTC', amount: .000005, usdValue: .5 },
       { asset: 'BTC', amount: .1, usdValue: 0 },
@@ -221,6 +260,7 @@ test('OKX reads the official average spot cost without confusing it with cumulat
 
 test('OKX route retains partial cost coverage when merging spot, funding and savings quantities', async () => {
   const { GET } = loadTs('app/api/exchanges/okx/route.ts', {
+    '@/lib/exchanges/okxPrices': { fetchOkxSpotPrices: async () => ({}) },
     '@/lib/exchanges/okx': { fetchOkxBalances: async () => ({ balances: [
       { asset: 'BTC', amount: 1, usdValue: 90000, acquisitionCost: { source: 'okx', quantity: 1, costUsd: 60000, updatedAt: 1 } },
       { asset: 'BTC', amount: 1, usdValue: 0 },
