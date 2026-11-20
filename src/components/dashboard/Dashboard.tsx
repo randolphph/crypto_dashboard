@@ -493,6 +493,7 @@ export function Dashboard() {
           <StockSection
             broker={activeTab}
             data={brokerById(activeTab)}
+            fx={fx ?? stocks.data?.fx}
             isLoading={stocks.isLoading}
             error={stocks.error as Error | null}
             aShareBalance={activeTab === 'ths' ? { assetsValue: aShareAssetsValue, liabilitiesValue: liabilityValuation.totalUsd, netValue: aShareNetValue, liabilities: liabilityValuation.items } : undefined}

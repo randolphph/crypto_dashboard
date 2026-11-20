@@ -6,6 +6,7 @@ import type { buildAShareRanking } from '@/lib/portfolio/aShareRanking';
 import { PriceAge } from '@/components/common/PriceAge';
 import { TokenIcon } from './TokenIcon';
 import { stockIconUrl } from '@/lib/portfolio/stockIcons';
+import { MARKET_LABEL, type StockCurrency } from '@/types/stocks';
 
 type Model = ReturnType<typeof buildAShareRanking>;
 const rnd = (i: number, k: number) => Math.abs(((i * 73856093) ^ (k * 19349663)) % 1000) / 1000;
@@ -38,10 +39,10 @@ export function AShareRanking({ model, hidden, percentHidden, replayKey, onRepla
   };
   const close = () => { dismissedHover.current = active?.position.id ?? null; setHovered(null); setFocused(null); };
   const replay = () => { close(); onReplay(); };
-  const money = (value: number | undefined) => hidden ? '******' : value !== undefined && Number.isFinite(value) ? formatCurrency(value, 'CNY') : '—';
+  const money = (value: number | undefined, currency: StockCurrency = 'CNY') => hidden ? '******' : value !== undefined && Number.isFinite(value) ? formatCurrency(value, currency) : '—';
   const share = (value: number) => percentHidden ? '**%' : value > 0 && value < .01 ? '<0.01%' : `${value.toFixed(value > 0 && value < .1 ? 2 : 1)}%`;
   const p = active?.position;
-  return <div ref={rootRef} data-a-share-ranking data-replay-key={replayKey} role="group" aria-label="A股持仓排名图，点击重播动画" tabIndex={0}
+  return <div ref={rootRef} data-a-share-ranking data-replay-key={replayKey} role="group" aria-label="同花顺持仓排名图，点击重播动画" tabIndex={0}
     className="relative w-full min-w-0 max-w-[900px] cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     onClick={replay} onPointerLeave={() => { dismissedHover.current = null; setHovered(null); }}
     onKeyDown={event => {
@@ -52,7 +53,7 @@ export function AShareRanking({ model, hidden, percentHidden, replayKey, onRepla
       <span>按持仓市值排名 · CNY · {model.rows.length} 只</span><span data-ranking-unit>{hidden ? '金额已隐藏' : `每格 ${money(model.unit)}`}</span>
     </div>
     <div className="max-h-[480px] overflow-y-auto overscroll-contain pr-1">
-      <ol key={replayKey} aria-label="A股持仓市值排名" className={revealed ? 'a-share-ranking-reveal' : 'a-share-ranking-pending'}>
+      <ol key={replayKey} aria-label="同花顺持仓市值排名" className={revealed ? 'a-share-ranking-reveal' : 'a-share-ranking-pending'}>
         {model.rows.map((row, rank) => {
           const position = row.position, name = position.name || position.quoteName || position.symbol;
           const selected = active?.position.id === position.id, delay = Math.min(rank, 7) * .08;
@@ -64,7 +65,7 @@ export function AShareRanking({ model, hidden, percentHidden, replayKey, onRepla
               className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0 rounded-lg px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:grid-cols-[148px_minmax(0,1fr)_108px] ${selected ? 'bg-muted/50' : 'hover:bg-muted/30'}`}>
               <span className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
                 <span className="w-5 shrink-0 text-xs tabular-nums text-muted-foreground">{String(rank + 1).padStart(2, '0')}</span>
-                <TokenIcon src={stockIconUrl('A', position.symbol)} symbol={name} size={20} />
+                <TokenIcon src={stockIconUrl(position.market, position.symbol)} symbol={name} size={20} />
                 <span className="min-w-0"><span data-ranking-name className="block truncate text-sm font-medium leading-4">{name}</span><span className="block text-[11px] leading-3 text-muted-foreground">{position.symbol}</span></span>
               </span>
               <svg data-ranking-ticks aria-hidden="true" viewBox="0 0 400 32" preserveAspectRatio="none"
@@ -81,7 +82,7 @@ export function AShareRanking({ model, hidden, percentHidden, replayKey, onRepla
                 })}
               </svg>
               <span className="col-start-2 row-start-1 text-right tabular-nums sm:col-start-3">
-                <span data-ranking-value className="block text-sm font-semibold leading-4">{money(position.marketValue)}</span>
+                <span data-ranking-value className="block text-sm font-semibold leading-4">{money(row.valueCny)}</span>
                 <span data-ranking-share className="block text-xs leading-4 text-muted-foreground">{share(row.share)}</span>
               </span>
             </button>
@@ -89,17 +90,17 @@ export function AShareRanking({ model, hidden, percentHidden, replayKey, onRepla
         })}
       </ol>
     </div>
-    {active && p && <div role="region" aria-label="A股持仓详情" data-a-share-ranking-tooltip
+    {active && p && <div role="region" aria-label="同花顺持仓详情" data-a-share-ranking-tooltip
       className="pointer-events-none absolute right-2 z-30 max-h-[280px] w-[310px] max-w-[calc(100%-16px)] overflow-y-auto rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg"
       style={{ top: tipTop }}>
-      <div className="mb-1 flex items-center gap-1.5 pr-5 font-semibold"><TokenIcon src={stockIconUrl('A', p.symbol)} symbol={p.symbol} size={16} />{p.name || p.quoteName || p.symbol}</div>
-      <p className="mb-2 text-muted-foreground">{p.symbol} · A股</p>
+      <div className="mb-1 flex items-center gap-1.5 pr-5 font-semibold"><TokenIcon src={stockIconUrl(p.market, p.symbol)} symbol={p.symbol} size={16} />{p.name || p.quoteName || p.symbol}</div>
+      <p className="mb-2 text-muted-foreground">{p.symbol} · {MARKET_LABEL[p.market]}</p>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums">
-        <dt className="text-muted-foreground">持仓市值</dt><dd className="text-right font-medium">{money(p.marketValue)}</dd>
+        <dt className="text-muted-foreground">持仓市值</dt><dd className="text-right font-medium">{money(p.marketValue, p.currency)}</dd>
         <dt className="text-muted-foreground">持仓占比</dt><dd className="text-right">{share(active.share)}</dd>
         <dt className="text-muted-foreground">数量</dt><dd className="text-right">{hidden ? '******' : `${p.shares.toLocaleString()} 股`}</dd>
-        <dt className="text-muted-foreground">成本价 / 现价</dt><dd className="text-right">{money(p.costBasis)} / {money(p.price)}</dd>
-        <dt className="text-muted-foreground">持仓盈亏</dt><dd className="text-right">{money(p.pnl)}</dd>
+        <dt className="text-muted-foreground">成本价 / 现价</dt><dd className="text-right">{money(p.costBasis, p.currency)} / {money(p.price, p.currency)}</dd>
+        <dt className="text-muted-foreground">持仓盈亏</dt><dd className="text-right">{money(p.pnl, p.currency)}</dd>
         <dt className="text-muted-foreground">持仓盈亏率</dt><dd className="text-right">{p.pnlPct === undefined || !Number.isFinite(p.pnlPct) ? '—' : percentHidden ? '**%' : `${p.pnlPct.toFixed(2)}%`}</dd>
       </dl>
       <div className="mt-2"><PriceAge updatedAt={p.priceUpdatedAt} source={p.priceSource} status={p.priceStatus} error={p.quoteError} /></div>

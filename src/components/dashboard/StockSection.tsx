@@ -19,6 +19,7 @@ import {
   type DataSource,
   type EnrichedCashBalance,
   type EnrichedPosition,
+  type FxRates,
   type StockBroker,
 } from '@/types/stocks';
 
@@ -48,6 +49,7 @@ function SourceBadge({ source }: { source: DataSource }) {
 interface StockSectionProps {
   broker: StockBroker;
   data?: BrokerData;
+  fx?: FxRates;
   isLoading: boolean;
   error?: Error | null;
   aShareBalance?: { assetsValue: number; liabilitiesValue?: number; netValue: number; liabilities: ReturnType<typeof valueLiabilities>['items'] };
@@ -269,6 +271,7 @@ function PositionsTable({ positions }: { positions: EnrichedPosition[] }) {
 export function StockSection({
   broker,
   data,
+  fx,
   isLoading,
   error,
   aShareBalance,
@@ -280,7 +283,7 @@ export function StockSection({
   const setView = (mode: 'chart' | 'details') => setViews(current => ({ ...current, [broker]: mode }));
   const [replayKey, setReplayKey] = useState(0);
   const scatter = useMemo(() => buildIbkrScatter(data?.positions ?? []), [data]);
-  const ranking = useMemo(() => buildAShareRanking(data?.positions ?? []), [data]);
+  const ranking = useMemo(() => buildAShareRanking(data?.positions ?? [], fx), [data?.positions, fx]);
   const hasChart = broker === 'ibkr' || broker === 'ths';
 
   if (isLoading) {
@@ -373,7 +376,10 @@ export function StockSection({
         {view === 'chart' && broker === 'ths' && <>
           {ranking.rows.length > 0 ? <AShareRanking model={ranking} hidden={hidden} percentHidden={percentHidden} replayKey={replayKey} onReplay={() => setReplayKey(key => key + 1)} />
             : <p className="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">暂无可排名的持仓，请在明细中查看估值数据。</p>}
-          {ranking.omitted.length > 0 && <p className="mt-3 text-xs text-muted-foreground">{ranking.omitted.length} 笔持仓未参与排名，可在明细中查看。</p>}
+          {ranking.omitted.length > 0 && <p className="mt-3 text-xs text-muted-foreground">
+            {ranking.omitted.length} 笔持仓未参与排名，可在明细中查看。
+            {ranking.missingFxCount > 0 && `其中 ${ranking.missingFxCount} 笔港股暂缺港币兑人民币汇率。`}
+          </p>}
         </>}
       </>}
       {positions.length > 0 && (!hasChart || view === 'details') && <PositionsTable positions={positions} />}

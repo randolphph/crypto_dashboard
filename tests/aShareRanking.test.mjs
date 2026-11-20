@@ -28,6 +28,26 @@ test('fractional ticks preserve tiny holdings and a common unit across many rows
   assert.ok(buildAShareRanking([position('only-cent', .01)]).unit >= .01);
 });
 
+test('THS ranks Hong Kong and A-share positions together by CNY market value and preserves local prices', () => {
+  const hk = position('poly', 1100, { market: 'HK', currency: 'HKD', price: 11, costBasis: 10, pnl: 100 });
+  const a = position('mainland', 1050);
+  const fx = { hkdUsd: .125, cnyUsd: .1375 };
+  const model = buildAShareRanking([hk, a], fx);
+
+  assert.deepEqual(model.rows.map(row => row.position.id), ['mainland', 'poly']);
+  const hongKongRow = model.rows[1];
+  assert.equal(hongKongRow.position, hk);
+  assert.ok(Math.abs(hongKongRow.valueCny - 1000) < 1e-8);
+  assert.ok(Math.abs(model.total - 2050) < 1e-8);
+  assert.ok(Math.abs(hongKongRow.share - 1000 / 2050 * 100) < 1e-8);
+  assert.deepEqual(model.omitted, []);
+
+  const missingFx = buildAShareRanking([hk, a], { hkdUsd: 0, cnyUsd: .1375 });
+  assert.deepEqual(missingFx.rows.map(row => row.position.id), ['mainland']);
+  assert.deepEqual(missingFx.omitted, [hk]);
+  assert.equal(missingFx.missingFxCount, 1);
+});
+
 test('invalid or negative values stay in details, while known zero values are not confused with missing quotes', () => {
   const model = buildAShareRanking([position('good', 1000), position('zero', 0, { price: 0, priceStatus: 'closed' }),
     position('missing', 0, { price: 0, priceStatus: 'error' }), position('negative', -100), position('invalid', NaN),
