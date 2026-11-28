@@ -147,6 +147,7 @@ test('US recovery caches the Yahoo trade timestamp separately from the fetch tim
     'server-only': {},
     '@/lib/cache/upstash': { redis },
     '@/lib/http/fetch': { fetchWithTimeout: async url => {
+      if (url.includes('gtimg.cn')) return new Response('', { status: 503 });
       const ticker = /\/chart\/([A-Z]+)/.exec(url)?.[1];
       if (cached.size && ticker === 'MRVL') assert.fail('cached Yahoo quote should be reused');
       return Response.json({ chart: { result: [{ meta: {
@@ -163,6 +164,41 @@ test('US recovery caches the Yahoo trade timestamp separately from the fetch tim
   assert.deepEqual(second, first);
   assert.equal(unmatched.price, 0);
   assert.equal(cached.size, 1);
+});
+
+test('Tencent recovers verified US equity quotes when Yahoo is rate limited', async () => {
+  const tencentRequests = [];
+  const tencentRow = (key, ticker, tradeTime) => {
+    const fields = Array(33).fill('');
+    fields[2] = ticker;
+    fields[3] = '140.54';
+    fields[30] = tradeTime;
+    fields[32] = '7.34';
+    return `v_us${key}="${fields.join('~')}";\n`;
+  };
+  const { fetchUsRecoveryQuotes } = createTsLoader({
+    'server-only': {},
+    '@/lib/cache/upstash': { redis: null },
+    '@/lib/http/fetch': { fetchWithTimeout: async url => {
+      if (url.includes('finance.yahoo.com')) return new Response('', { status: 429 });
+      tencentRequests.push(url);
+      return new Response(
+        tencentRow('MRVL', 'MRVL.OQ', '2025-11-28 13:00:01') +
+        tencentRow('BRK.B', 'BRK.B.N', '2025-07-17 16:00:00') +
+        tencentRow('SPY', 'QQQ.OQ', '2025-11-28 13:00:01') +
+        tencentRow('AAPL', 'AAPL.OQ', '2025-02-30 16:00:00')
+      );
+    } },
+  })('lib/stocks/quotes.ts');
+  const [mrvl, berkshire, mismatched, invalidDate] = await fetchUsRecoveryQuotes(['MRVL', 'BRK-B', 'SPY', 'AAPL']);
+  assert.equal(mrvl.price, 140.54);
+  assert.equal(mrvl.priceUpdatedAt, '2025-11-28T18:00:01.000Z');
+  assert.equal(mrvl.priceSource, 'tencent');
+  assert.equal(berkshire.symbol, 'BRK-B');
+  assert.equal(berkshire.priceUpdatedAt, '2025-07-17T20:00:00.000Z');
+  assert.equal(mismatched.price, 0);
+  assert.equal(invalidDate.price, 0);
+  assert.deepEqual(tencentRequests, ['https://qt.gtimg.cn/q=usMRVL,usBRK.B,usSPY,usAAPL']);
 });
 
 test('legacy cached IBKR reports recover position-specific quote IDs without fetching or mixing option marks', async () => {

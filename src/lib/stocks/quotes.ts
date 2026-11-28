@@ -471,6 +471,56 @@ async function fetchYahooQuote(symbol: string, currency: 'USD' | 'KRW' = 'USD'):
   }
 }
 
+const newYorkOffset = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  timeZoneName: 'longOffset',
+});
+
+function tencentUsTradeTime(value: string): string | undefined {
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return undefined;
+  const wallTime = value.replace(' ', 'T');
+  const utc = new Date(`${wallTime}Z`);
+  if (!Number.isFinite(utc.getTime()) || utc.toISOString().slice(0, 19) !== wallTime) return undefined;
+  // Tencent's US feed reports the exchange's local time, including summer hours.
+  const offset = newYorkOffset.formatToParts(utc).find((part) => part.type === 'timeZoneName')?.value.slice(3);
+  const timestamp = offset ? Date.parse(`${wallTime}${offset}`) : NaN;
+  if (!Number.isFinite(timestamp) || timestamp <= 0 || timestamp > Date.now() + 60_000) return undefined;
+  return new Date(timestamp).toISOString();
+}
+
+async function fetchTencentUsBatch(symbols: string[]): Promise<StockQuote[]> {
+  const tickers = symbols.map((symbol) => symbol.toUpperCase().replaceAll('-', '.'));
+  const codes = tickers.map((ticker) => `us${encodeURIComponent(ticker)}`);
+  try {
+    const res = await fetchWithTimeout(`https://qt.gtimg.cn/q=${codes.join(',')}`, {
+      headers: BROWSER_HEADERS,
+      cache: 'no-store',
+    }, 5_000);
+    if (!res.ok) return [];
+    const text = decodeBuffer(await res.arrayBuffer());
+    const rows = new Map(Array.from(text.matchAll(/v_us([A-Z0-9.]+)="([^"]*)"/g), ([, ticker, data]) =>
+      [ticker, data.split('~')] as const
+    ));
+
+    return symbols.flatMap((symbol, index) => {
+      const ticker = tickers[index];
+      const fields = rows.get(ticker);
+      if (!fields || fields[2]?.replace(/\.[A-Z0-9]+$/, '') !== ticker) return [];
+      const price = Number(fields[3]);
+      const priceUpdatedAt = tencentUsTradeTime(fields[30] ?? '');
+      if (!Number.isFinite(price) || price <= 0 || !priceUpdatedAt) return [];
+      const changePct = parseFloat(fields[32] ?? '');
+      return [{
+        symbol, price, priceUpdatedAt, market: 'US' as const, currency: 'USD' as const,
+        priceSource: 'tencent',
+        changePct: Number.isFinite(changePct) ? changePct : undefined,
+      }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 async function fetchStooqQuote(symbol: string): Promise<StockQuote> {
   const code = `${symbol.toLowerCase()}.us`;
   const url = `https://stooq.com/q/l/?s=${encodeURIComponent(code)}&f=sd2t2ohlc&h&e=csv`;
@@ -644,9 +694,25 @@ export async function fetchUsQuotes(symbols: string[]): Promise<StockQuote[]> {
 // Keep time-verified quotes separate from legacy cache rows that only know
 // when a price was fetched.
 export async function fetchUsRecoveryQuotes(symbols: string[]): Promise<StockQuote[]> {
-  return withQuoteCache('us-verified', symbols, async (missing) =>
-    (await Promise.all(missing.map((symbol) => fetchYahooQuote(symbol)))).filter((quote) => quote !== null)
-  );
+  return withQuoteCache('us-verified', symbols, async (missing) => {
+    const batches = [];
+    for (let index = 0; index < missing.length; index += 40) {
+      batches.push(fetchTencentUsBatch(missing.slice(index, index + 40)));
+    }
+    const [tencent, yahoo] = await Promise.all([
+      Promise.all(batches),
+      Promise.all(missing.map((symbol) => fetchYahooQuote(symbol))),
+    ]);
+    const latest = new Map(tencent.flat().map((quote) => [quote.symbol, quote]));
+    for (const quote of yahoo) {
+      if (!quote) continue;
+      const tencentQuote = latest.get(quote.symbol);
+      if (!tencentQuote?.priceUpdatedAt || (quote.priceUpdatedAt ?? '') >= tencentQuote.priceUpdatedAt) {
+        latest.set(quote.symbol, quote);
+      }
+    }
+    return [...latest.values()];
+  });
 }
 
 export async function fetchKrQuotes(symbols: string[]): Promise<StockQuote[]> {
