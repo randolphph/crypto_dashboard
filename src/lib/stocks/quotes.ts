@@ -22,7 +22,7 @@ function decodeBuffer(buf: ArrayBuffer, fallback = 'utf-8'): string {
 const QUOTE_FRESH_TTL_MS = 60_000;
 const QUOTE_STORE_TTL_S = 24 * 60 * 60;
 
-type CacheMarket = 'a' | 'hk' | 'us' | 'kr';
+type CacheMarket = 'a' | 'hk' | 'us' | 'us-verified' | 'kr';
 
 interface QuoteCacheEntry {
   quote: StockQuote;
@@ -30,7 +30,8 @@ interface QuoteCacheEntry {
 }
 
 function withPriceTimestamp(quote: StockQuote, ts: number): StockQuote {
-  return { ...quote, priceUpdatedAt: new Date(ts).toISOString() };
+  const priceReceivedAt = new Date(ts).toISOString();
+  return { ...quote, priceUpdatedAt: quote.priceUpdatedAt ?? priceReceivedAt, priceReceivedAt };
 }
 
 async function readQuoteCacheBatch(
@@ -69,6 +70,7 @@ const CACHE_MARKET_META: Record<
   a: { market: 'A', currency: 'CNY' },
   hk: { market: 'HK', currency: 'HKD' },
   us: { market: 'US', currency: 'USD' },
+  'us-verified': { market: 'US', currency: 'USD' },
   kr: { market: 'KR', currency: 'KRW' },
 };
 
@@ -432,19 +434,23 @@ const BROWSER_HEADERS: Record<string, string> = {
   'Accept-Language': 'en-US,en;q=0.9',
 };
 
-async function fetchYahooQuote(symbol: string): Promise<StockQuote | null> {
+async function fetchYahooQuote(symbol: string, currency: 'USD' | 'KRW' = 'USD'): Promise<StockQuote | null> {
+  const ticker = symbol.toUpperCase().replaceAll('.', '-');
+  const yahooSymbol = currency === 'USD' ? ticker : symbol.toUpperCase();
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
-    symbol
+    yahooSymbol
   )}?interval=1d&range=1d`;
   try {
-    const res = await fetchWithTimeout(url, { headers: BROWSER_HEADERS, cache: 'no-store' });
+    const res = await fetchWithTimeout(url, { headers: BROWSER_HEADERS, cache: 'no-store' }, 5_000);
     if (!res.ok) return null;
     const data = await res.json();
     if (data?.chart?.error) return null;
     const meta = data?.chart?.result?.[0]?.meta;
-    if (!meta) return null;
+    if (!meta || meta.symbol?.toUpperCase() !== yahooSymbol || meta.currency !== currency) return null;
     const price = meta.regularMarketPrice;
-    if (!Number.isFinite(price) || price === 0) return null;
+    const observed = meta.regularMarketTime * 1000;
+    if (!Number.isFinite(price) || price <= 0 || typeof meta.regularMarketTime !== 'number' ||
+        !Number.isFinite(observed) || observed <= 0 || observed > Date.now() + 60_000) return null;
     const prev = meta.chartPreviousClose ?? meta.previousClose;
     const changePct =
       Number.isFinite(prev) && prev > 0
@@ -452,10 +458,12 @@ async function fetchYahooQuote(symbol: string): Promise<StockQuote | null> {
         : undefined;
     return {
       symbol,
-      market: 'US',
+      market: currency === 'USD' ? 'US' : 'KR',
       name: meta.shortName ?? meta.longName,
       price,
-      currency: 'USD',
+      currency,
+      priceUpdatedAt: new Date(observed).toISOString(),
+      priceSource: 'yahoo',
       changePct,
     };
   } catch {
@@ -600,7 +608,7 @@ async function fetchNaverKrQuote(symbol: string): Promise<StockQuote | null> {
 // Flex will still anchor the value; only changePct goes missing.
 async function fetchKrQuote(symbol: string): Promise<StockQuote> {
   for (const suffix of ['.KS', '.KQ']) {
-    const yahoo = await fetchYahooQuote(`${symbol}${suffix}`);
+    const yahoo = await fetchYahooQuote(`${symbol}${suffix}`, 'KRW');
     if (yahoo) {
       return {
         ...yahoo,
@@ -631,6 +639,14 @@ export async function fetchHkQuotes(symbols: string[]): Promise<StockQuote[]> {
 
 export async function fetchUsQuotes(symbols: string[]): Promise<StockQuote[]> {
   return withQuoteCache('us', symbols, fetchUsFresh);
+}
+
+// Keep time-verified quotes separate from legacy cache rows that only know
+// when a price was fetched.
+export async function fetchUsRecoveryQuotes(symbols: string[]): Promise<StockQuote[]> {
+  return withQuoteCache('us-verified', symbols, async (missing) =>
+    (await Promise.all(missing.map((symbol) => fetchYahooQuote(symbol)))).filter((quote) => quote !== null)
+  );
 }
 
 export async function fetchKrQuotes(symbols: string[]): Promise<StockQuote[]> {

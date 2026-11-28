@@ -76,7 +76,7 @@ test('backend responses are mapped by market identity, preserve timestamps, and 
         if (url.endsWith('subscriptions')) return Response.json({ ok: true });
         return Response.json({ quotes: [{ market: 'US', symbol: 'NVDA', price: '150', priceBasis: perpetual ? 'perpetual_mark' : 'stock', currency: perpetual ? 'USDT' : 'USD', observedAt: clock, receivedAt: '2026-10-16T03:00:00.000Z', provider: 'yahoo', status: 'closed' }] });
       } },
-      '@/lib/stocks/quotes': {},
+      '@/lib/stocks/quotes': { fetchUsRecoveryQuotes: async () => [] },
     })('lib/stocks/backgroundQuotes.ts');
     const quote = (await api.fetchUsQuotes(['NVDA']))[0];
     assert.equal(api.stockQuoteKey({ market: 'A', symbol: '600519' }), api.stockQuoteKey({ market: 'A', symbol: 'sh600519' }));
@@ -94,6 +94,75 @@ test('backend responses are mapped by market identity, preserve timestamps, and 
   } finally {
     for (const [key, value] of Object.entries(env)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
   }
+});
+
+test('US quote recovery replaces only failed or stale rows with a newer verified stock price', async () => {
+  const env = { CRYPTOSENTRY_API_URL: process.env.CRYPTOSENTRY_API_URL, CRYPTOSENTRY_API_TOKEN: process.env.CRYPTOSENTRY_API_TOKEN };
+  process.env.CRYPTOSENTRY_API_URL = 'http://mock-backend';
+  process.env.CRYPTOSENTRY_API_TOKEN = 'dummy-test-token';
+  const now = new Date();
+  const newer = new Date(now - 3600_000).toISOString();
+  const older = new Date(now - 4 * 86400_000).toISOString();
+  const background = (symbol, status, observedAt = clock) => ({
+    symbol, status, observedAt, market: 'US', currency: 'USD', priceBasis: 'stock', price: '131.41', provider: 'yahoo',
+    ...(status === 'error' ? { error: 'stock feed offline' } : {}),
+  });
+  const fallback = (symbol, priceUpdatedAt, currency = 'USD') => ({
+    symbol, priceUpdatedAt, currency, market: 'US', price: 140.54, priceSource: 'yahoo',
+  });
+  const requested = [];
+  try {
+    const { fetchUsQuotes } = createTsLoader({
+      'server-only': {},
+      '@/lib/http/fetch': { fetchWithTimeout: async () => Response.json({
+        quotes: [background('MRVL', 'error'), background('GOOGL', 'stale', now.toISOString()), background('AAPL', 'ok'), background('SPY', 'closed'), background('AMZN', 'error')],
+      }) },
+      '@/lib/stocks/quotes': { fetchUsRecoveryQuotes: async symbols => {
+        requested.push(...symbols);
+        return [fallback('MRVL', newer), fallback('GOOGL', older), fallback('MSFT', newer), fallback('AMZN', newer, 'USDT')];
+      } },
+    })('lib/stocks/backgroundQuotes.ts');
+    const quotes = await fetchUsQuotes(['MRVL', 'GOOGL', 'AAPL', 'SPY', 'MSFT', 'AMZN']);
+    assert.deepEqual(requested, ['MRVL', 'GOOGL', 'MSFT', 'AMZN']);
+    assert.deepEqual(quotes.map(q => [q.symbol, q.price, q.priceStatus]), [
+      ['MRVL', 140.54, 'fallback'], ['GOOGL', 131.41, 'stale'], ['AAPL', 131.41, 'ok'],
+      ['SPY', 131.41, 'closed'], ['MSFT', 140.54, 'fallback'], ['AMZN', 131.41, 'error'],
+    ]);
+    assert.equal(quotes[0].priceUpdatedAt, newer);
+    assert.equal(quotes[0].error, undefined);
+    assert.equal(quotes[5].error, 'stock feed offline');
+  } finally {
+    for (const [key, value] of Object.entries(env)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+  }
+});
+
+test('US recovery caches the Yahoo trade timestamp separately from the fetch time', async () => {
+  const cached = new Map();
+  const redis = {
+    mget: async (...keys) => keys.map(key => cached.get(key) ?? null),
+    set: async (key, quote) => { cached.set(key, quote); },
+  };
+  const marketTime = Math.floor(Date.now() / 1000) - 25_000;
+  const api = createTsLoader({
+    'server-only': {},
+    '@/lib/cache/upstash': { redis },
+    '@/lib/http/fetch': { fetchWithTimeout: async url => {
+      const ticker = /\/chart\/([A-Z]+)/.exec(url)?.[1];
+      if (cached.size && ticker === 'MRVL') assert.fail('cached Yahoo quote should be reused');
+      return Response.json({ chart: { result: [{ meta: {
+        symbol: ticker === 'SPY' ? 'AAPL' : ticker,
+        currency: 'USD', regularMarketTime: marketTime, regularMarketPrice: 140.54,
+      } }] } });
+    } },
+  })('lib/stocks/quotes.ts');
+  const [first, unmatched] = await api.fetchUsRecoveryQuotes(['MRVL', 'SPY']);
+  const [second] = await api.fetchUsRecoveryQuotes(['MRVL']);
+  assert.equal(first.priceUpdatedAt, new Date(marketTime * 1000).toISOString());
+  assert.ok(Date.parse(first.priceReceivedAt) > Date.parse(first.priceUpdatedAt));
+  assert.equal(first.priceSource, 'yahoo');
+  assert.deepEqual(second, first);
+  assert.equal(unmatched.price, 0);
+  assert.equal(cached.size, 1);
 });
 
 test('legacy cached IBKR reports recover position-specific quote IDs without fetching or mixing option marks', async () => {

@@ -62,11 +62,12 @@ interface BackendQuote extends SymbolRow {
 async function quotes(market: StockMarket, symbols: string[]): Promise<StockQuote[]> {
   if (!symbols.length) return [];
   const expectedCurrency = { A: 'CNY', US: 'USD', HK: 'HKD', KR: 'KRW' } as const;
+  let quotes: StockQuote[];
   try {
     const body = await backendRequest('query', { symbols: symbols.map((symbol) => ({ market, symbol })) }) as { quotes?: BackendQuote[] };
     if (!Array.isArray(body.quotes)) throw new Error('后台行情格式无效');
     const byKey = new Map(body.quotes.map((quote) => [stockQuoteKey(quote), quote]));
-    return symbols.map((symbol) => {
+    quotes = symbols.map((symbol) => {
       const quote = byKey.get(stockQuoteKey({ market, symbol }));
       if (!quote || quote.market !== market || quote.priceBasis !== 'stock' || quote.currency !== expectedCurrency[market] || !Number.isFinite(Number(quote.price)) || Number(quote.price) <= 0 || !quote.observedAt || !Number.isFinite(Date.parse(quote.observedAt))) {
         return { symbol, market, currency: expectedCurrency[market], price: 0, error: quote?.error ?? '后台正在获取股票行情', priceStatus: 'error' as const };
@@ -81,8 +82,25 @@ async function quotes(market: StockMarket, symbols: string[]): Promise<StockQuot
   } catch {
     // Compatibility during backend rollout; never claim a local quote is background data.
     const fallback = market === 'A' ? await local.fetchAShareQuotes(symbols) : market === 'US' ? await local.fetchUsQuotes(symbols) : market === 'HK' ? await local.fetchHkQuotes(symbols) : await local.fetchKrQuotes(symbols);
-    return fallback.map((quote) => ({ ...quote, priceSource: 'local', priceStatus: 'fallback' }));
+    return fallback.map((quote) => ({ ...quote, priceSource: quote.priceSource ?? 'local', priceStatus: 'fallback' }));
   }
+
+  if (market !== 'US') return quotes;
+  // A successful request may still carry an old stock quote when collection failed.
+  const needsRecovery = (quote: StockQuote) => quote.priceStatus === 'error' || quote.priceStatus === 'stale';
+  const missing = quotes.filter(needsRecovery).map((quote) => quote.symbol);
+  if (!missing.length) return quotes;
+  const recovered = await local.fetchUsRecoveryQuotes(missing).catch(() => []);
+  const bySymbol = new Map(recovered.map((quote) => [stockQuoteKey(quote), quote]));
+  return quotes.map((quote) => {
+    if (!needsRecovery(quote)) return quote;
+    const candidate = bySymbol.get(stockQuoteKey(quote));
+    const candidateTime = Date.parse(candidate?.priceUpdatedAt ?? '');
+    const backgroundTime = quote.priceUpdatedAt ? Date.parse(quote.priceUpdatedAt) : -Infinity;
+    if (!candidate || candidate.currency !== 'USD' || !Number.isFinite(candidate.price) ||
+        candidate.price <= 0 || candidate.error || !Number.isFinite(candidateTime) || candidateTime <= backgroundTime) return quote;
+    return { ...candidate, name: candidate.name ?? quote.name, priceStatus: 'fallback' };
+  });
 }
 
 export const fetchAShareQuotes = (symbols: string[]) => quotes('A', symbols);
