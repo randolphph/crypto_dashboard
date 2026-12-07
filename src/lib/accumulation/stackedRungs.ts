@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { DerivedTarget } from './derive';
+import type { AllocationHolding } from './derive';
 import { derivePositionLimit } from './positionLimit';
 
 // F7 Stacked Rungs: each normalized capacity ladder has 30 + 40 + 30 rungs.
@@ -44,9 +44,9 @@ export function buildCapacityAxis(limits: (number | null)[]) {
   return { max, y, height, ticks };
 }
 const rnd = (index: number, seed: number) => Math.abs(((index * 73856093) ^ (seed * 19349663)) % 1000) / 1000;
-export function buildStackedRungsModel(targets: DerivedTarget[], totalPortfolioUsd: number) {
+export function buildStackedRungsModel(targets: AllocationHolding[], totalPortfolioUsd: number) {
   return targets.map(target => {
-    const value = derivePositionLimit(target.currentValue, totalPortfolioUsd, target.target.positionLimitShare);
+    const value = derivePositionLimit(target.valuationIncomplete ? NaN : target.currentValue, totalPortfolioUsd, target.target.positionLimitShare);
     const current = value.currentShare !== null && Number.isFinite(value.currentShare) ? value.currentShare : null;
     const limit = value.limitShare;
     const usage = current !== null && limit !== null ? new Decimal(current).div(limit).toNumber() : null;

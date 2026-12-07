@@ -4,17 +4,9 @@ import { useState, useMemo, useEffect } from 'react';
 import { Target, Power, FileJson, X, Plus } from 'lucide-react';
 import { useAccumulationStore } from '@/stores/accumulationStore';
 import { useGate } from '@/hooks/useGate';
-import { useExchangeData } from '@/hooks/useExchangeData';
-import { useOnchainData } from '@/hooks/useOnchainData';
-import { useStockData } from '@/hooks/useStockData';
-import { useFx } from '@/hooks/useFx';
 import { useWatchQuotes, type WatchSymbol } from '@/hooks/useWatchQuotes';
 import { useMa20 } from '@/hooks/useMa20';
-import { useBankAccountStore } from '@/stores/bankAccountStore';
-import { useCustomAssetStore } from '@/stores/customAssetStore';
-import { useGoldQuote } from '@/hooks/useGoldQuote';
-import { useGoldStore } from '@/stores/goldStore';
-import { valueGoldHoldings } from '@/lib/portfolio/gold';
+import { usePortfolioData } from '@/hooks/usePortfolioData';
 import {
   deriveTargets,
   rollupSectors,
@@ -25,29 +17,13 @@ import {
 } from '@/lib/accumulation/derive';
 import { type AccumulationTarget } from '@/types/accumulation';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
-import { SectorDonut } from './SectorDonut';
-import { FundingOverview } from './FundingOverview';
+import { AllocationOverview } from './AllocationOverview';
 import { TargetHoldings } from './TargetHoldings';
 import { AllocationSettingsDialog } from './AllocationSettingsDialog';
 import { OptionExposurePanel } from './OptionExposurePanel';
 import { buildSectorColorMap } from './sectorColors';
 import { cn } from '@/lib/utils';
 import { mappedStockHoldings } from '@/lib/portfolio/assetStockMapping';
-
-// Available "ammo" = money that can actually buy stocks: broker cash + bank
-// cash. Deliberately excludes crypto stablecoins.
-function bankUsd(
-  currency: string,
-  amount: number,
-  fx: { cnyUsd: number; hkdUsd: number; krwUsd: number } | undefined
-): number {
-  if (currency === 'USD') return amount;
-  if (!fx) return 0;
-  if (currency === 'CNY') return amount * fx.cnyUsd;
-  if (currency === 'HKD') return amount * fx.hkdUsd;
-  if (currency === 'KRW') return amount * fx.krwUsd;
-  return 0;
-}
 
 export function AccumulationView() {
   const targets = useAccumulationStore((s) => s.targets);
@@ -64,61 +40,12 @@ export function AccumulationView() {
   const openAllocationSettings = (targetId?: string) => setAllocationSettings({ targetId });
   const { gate, setOpen, isMutating } = useGate();
 
-  // Live data — these hooks share react-query / zustand state with the
-  // dashboard, so mounting them here is a cache hit, not extra network cost.
-  const binance = useExchangeData('binance');
-  const okx = useExchangeData('okx');
-  const deribit = useExchangeData('deribit');
-  const onchain = useOnchainData();
-  const stocks = useStockData();
-  const fxQuery = useFx();
-  const bankAccounts = useBankAccountStore((s) => s.accounts);
-  const customAssets = useCustomAssetStore((s) => s.assets);
-  const goldHoldings = useGoldStore(s => s.holdings);
-  const goldQuote = useGoldQuote(goldHoldings.length > 0);
-
+  const { binance, okx, onchain, stocks, fx, totalPortfolioUsd, availableAmmo } = usePortfolioData();
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
 
-  const fx = stocks.data?.fx ?? fxQuery.data;
   const stockPositions = useMemo(() => stocks.data?.brokers.flatMap(b => b.positions) ?? [], [stocks.data]);
   const mappedHoldings = useMemo(() => mappedStockHoldings({ binance: binance.data, okx: okx.data, onchain: onchain.data }), [binance.data, okx.data, onchain.data]);
-
-  const goldMarketValueUsd = valueGoldHoldings(goldHoldings, fx, goldQuote.data).totalUsd;
-  const { totalPortfolioUsd, availableAmmo } = useMemo(() => {
-    const brokers = stocks.data?.brokers ?? [];
-    const stocksTotal = brokers.reduce((s, b) => s + b.totalUsdValue, 0);
-    const brokerCash = brokers.reduce((s, b) => s + b.cashUsdValue, 0);
-    const bankTotal = bankAccounts.reduce(
-      (s, a) => s + bankUsd(a.currency, a.amount, fx),
-      0
-    );
-    const onchainTotal =
-      onchain.data?.reduce(
-        (s: number, w: { totalUsdValue: number }) => s + w.totalUsdValue,
-        0
-      ) ?? 0;
-    const customTotal = customAssets.reduce((s, a) => s + a.value, 0) + (goldMarketValueUsd ?? NaN);
-    const total =
-      (binance.data?.totalUsdValue ?? 0) +
-      (okx.data?.totalUsdValue ?? 0) +
-      (deribit.data?.totalUsdValue ?? 0) +
-      onchainTotal +
-      stocksTotal +
-      bankTotal +
-      customTotal;
-    return { totalPortfolioUsd: total, availableAmmo: brokerCash + bankTotal };
-  }, [
-    binance.data,
-    okx.data,
-    deribit.data,
-    onchain.data,
-    stocks.data,
-    bankAccounts,
-    customAssets,
-    goldMarketValueUsd,
-    fx,
-  ]);
 
   // Held names already come from the shared useStockData() feed. Only the
   // not-yet-held plan names need a supplemental quote, so we fetch just those.
@@ -128,6 +55,8 @@ export function AccumulationView() {
       for (const p of b.positions)
         if (p.kind !== 'option' && Number.isFinite(p.price) && p.price > 0)
           s.add(`${p.market}:${p.symbol.trim().toUpperCase()}`);
+    for (const quote of stocks.data?.underlyingQuotes ?? [])
+      if (quote.price > 0) s.add(`${quote.market}:${quote.symbol.trim().toUpperCase()}`);
     return s;
   }, [stocks.data]);
 
@@ -161,7 +90,9 @@ export function AccumulationView() {
 
   // Resolve held instruments first on a cold page load. Otherwise every plan
   // target briefly looks unheld and triggers an unnecessary second quote read.
-  const watchQuotes = useWatchQuotes(watchSymbols, !stocks.required || !stocks.isPending);
+  const watchQuotes = useWatchQuotes(watchSymbols, !stocks.isPending);
+  const supplementalQuotes = useMemo(() => [...(watchQuotes.data ?? []), ...(stocks.data?.underlyingQuotes ?? [])],
+    [watchQuotes.data, stocks.data?.underlyingQuotes]);
 
   // Real MA20 (Yahoo daily) for every plan symbol — overrides the manual ma20
   // so anchor prices track the actual 20-day average.
@@ -189,15 +120,15 @@ export function AccumulationView() {
         targets,
         stocks.data,
         gate,
-        watchQuotes.data ?? [],
+        supplementalQuotes,
         ma20.data ?? {},
         mappedHoldings
       ),
-    [targets, stocks.data, gate, watchQuotes.data, ma20.data, mappedHoldings]
+    [targets, stocks.data, gate, supplementalQuotes, ma20.data, mappedHoldings]
   );
   const orphans = useMemo(
-    () => orphanHoldings(targets, stocks.data, mappedHoldings, watchQuotes.data ?? []),
-    [targets, stocks.data, mappedHoldings, watchQuotes.data]
+    () => orphanHoldings(targets, stocks.data, mappedHoldings, supplementalQuotes),
+    [targets, stocks.data, mappedHoldings, supplementalQuotes]
   );
   const rollups = useMemo(() => rollupSectors(derived), [derived]);
   const sectorColors = useMemo(
@@ -270,35 +201,12 @@ export function AccumulationView() {
         </div>
       </div>
 
-      {/* 资金块放圆环左侧、持仓未纳入计划放右侧的空白处,圆环上移,给下方
-          表格腾出更多纵向空间。窄屏回退为竖向堆叠。 */}
-      <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[12rem_36rem_12rem] lg:justify-center">
-        <FundingOverview
-          funding={funding}
-          targetPortfolioShare={targetPortfolioShare}
-          onOpenSettings={openAllocationSettings}
-        />
-        <div className="flex justify-center">
-          <SectorDonut
-            rollups={rollups}
-            sectorColors={sectorColors}
-            pendingBudget={funding.pendingBudget}
-            progress={
-              funding.aiTargetTotal > 0
-                ? funding.aiCurrentTotal / funding.aiTargetTotal
-                : 0
-            }
-            activeSector={activeSector}
-            onHover={setHoveredSector}
-            onTogglePin={togglePin}
-          />
-        </div>
-        <div>
-          {orphans.length > 0 && (
-            <OrphanStrip orphans={orphans} onAdd={addFromHolding} />
-          )}
-        </div>
-      </div>
+      <AllocationOverview funding={funding} targetPortfolioShare={targetPortfolioShare}
+        onOpenSettings={openAllocationSettings} rollups={rollups} sectorColors={sectorColors}
+        pendingBudget={funding.pendingBudget}
+        progress={funding.aiTargetTotal > 0 ? funding.aiCurrentTotal / funding.aiTargetTotal : 0}
+        activeSector={activeSector} onHover={setHoveredSector} onTogglePin={togglePin}
+        sidebar={orphans.length > 0 ? <OrphanStrip orphans={orphans} onAdd={addFromHolding} /> : null} />
 
       <TargetHoldings
         derived={derived}
@@ -312,7 +220,7 @@ export function AccumulationView() {
 
       <OptionExposurePanel
         positions={stockPositions}
-        quotes={watchQuotes.data ?? []}
+        quotes={supplementalQuotes}
         fx={fx}
       />
 
@@ -326,7 +234,7 @@ export function AccumulationView() {
         targets={targets}
         targetPortfolioShare={targetPortfolioShare}
         totalPortfolioUsd={totalPortfolioUsd}
-        aiCurrentTotal={funding.aiCurrentTotal}
+        currentValue={funding.aiCurrentTotal}
         initialTargetId={allocationSettings.targetId}
         onClose={() => setAllocationSettings(null)}
         onApply={setAllocationPlan}

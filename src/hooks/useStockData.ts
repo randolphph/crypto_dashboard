@@ -10,8 +10,9 @@ import { readApiError } from '@/lib/fetchError';
 import type { StocksData } from '@/types/stocks';
 import { normalizeStockData } from '@/lib/stocks/optionContract';
 
-export function useStockData() {
+export function useStockData(discoverServerBrokers = false) {
   const wallet = useVaultStore((s) => s.address);
+  const bootstrapping = useVaultStore((s) => s.status === 'pending');
   const positions = useStockPositionStore((s) => s.positions);
   const cash = useCashBalanceStore((s) => s.balances);
   const refreshInterval = useDashboardStore((s) => s.refreshInterval);
@@ -38,13 +39,15 @@ export function useStockData() {
       }
       return res.json();
     },
-    refetchOnMount: false,
+    refetchOnMount: discoverServerBrokers,
     select: normalizeStockData,
-    refetchInterval: refreshInterval > 0 ? refreshInterval * 1000 : false,
-    enabled: required,
+    refetchInterval: query => refreshInterval > 0 &&
+      (required || (discoverServerBrokers && query.state.data?.brokers.some(broker => broker.apiConfigured)))
+      ? refreshInterval * 1000 : false,
+    enabled: required || (discoverServerBrokers && !bootstrapping),
   });
   // A final empty sync removes subscriptions after the last position or broker is removed.
   const refetch = query.refetch;
-  useEffect(() => { if (wallet && !required) void refetch(); }, [wallet, required, refetch]);
-  return { ...query, required };
+  useEffect(() => { if (wallet && !required && !discoverServerBrokers) void refetch(); }, [wallet, required, discoverServerBrokers, refetch]);
+  return { ...query, required: required || !!query.data?.brokers.some(broker => broker.apiConfigured) };
 }

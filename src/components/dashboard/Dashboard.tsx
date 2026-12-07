@@ -22,21 +22,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { useExchangeData } from '@/hooks/useExchangeData';
-import { useOnchainData } from '@/hooks/useOnchainData';
-import { useStockData } from '@/hooks/useStockData';
 import { useLiabilityStore } from '@/stores/liabilityStore';
 import { combineAShareLiabilities, portfolioNetValue, valueLiabilities } from '@/lib/portfolio/liabilities';
 import { useSnapshotPersist } from '@/hooks/useSnapshotPersist';
 import { buildSnapshot } from '@/lib/portfolio/snapshot';
 import { useVaultStore } from '@/stores/vaultStore';
-import { useCustomAssetStore } from '@/stores/customAssetStore';
-import { useGoldQuote } from '@/hooks/useGoldQuote';
-import { useGoldStore } from '@/stores/goldStore';
-import { valueGoldHoldings } from '@/lib/portfolio/gold';
-import { useBankAccountStore } from '@/stores/bankAccountStore';
+import { usePortfolioData } from '@/hooks/usePortfolioData';
 import { useWalletStore } from '@/stores/walletStore';
-import { useFx } from '@/hooks/useFx';
 import { usePortfolioHistoryStore } from '@/stores/portfolioHistoryStore';
 import { useDashboardStore } from '@/stores/dashboardStore';
 import { useRecordAllocationHistory } from '@/hooks/useAllocationHistory';
@@ -113,29 +105,16 @@ export function Dashboard() {
   const [addDialog, setAddDialog] = useState<AddDialog | null>(null);
   const queryClient = useQueryClient();
 
-  const binance = useExchangeData('binance');
-  const okx = useExchangeData('okx');
-  const deribit = useExchangeData('deribit');
-  const onchain = useOnchainData();
-  const stocks = useStockData();
-  const customAssets = useCustomAssetStore((s) => s.assets);
-  const goldHoldings = useGoldStore(s => s.holdings);
-  const goldQuote = useGoldQuote(goldHoldings.length > 0 || activeTab === 'gold');
+  const {
+    binance, okx, deribit, onchain, stocks, fx, fxQuery, customAssets, goldHoldings, goldValuation, goldQuote,
+    banks, bankCashValue, bankNeedsFx, classificationInput, breakdown, totalPortfolioUsd: assetsValue,
+  } = usePortfolioData(activeTab === 'gold');
   const categoryConfig = useAssetCategoryStore();
   const liabilities = useLiabilityStore((s) => s.liabilities);
-  const bankAccounts = useBankAccountStore((s) => s.accounts);
   const walletConfigs = useWalletStore((s) => s.wallets);
-  const fxQuery = useFx();
   const addSnapshot = usePortfolioHistoryStore((s) => s.addSnapshot);
   const setLastRefreshed = useDashboardStore((s) => s.setLastRefreshed);
-
-  const bankNeedsFx = bankAccounts.some((a) => a.currency !== 'USD');
   const liabilityNeedsFx = liabilities.some((row) => row.currency !== 'USD' && row.amount > 0);
-  const isFxValid = (value: { cnyUsd: number; hkdUsd: number; krwUsd: number } | undefined) =>
-    !!value && value.cnyUsd > 0 && value.hkdUsd > 0 && value.krwUsd > 0;
-  const stocksFx = isFxValid(stocks.data?.fx) ? stocks.data?.fx : undefined;
-  const fx = stocksFx ?? (isFxValid(fxQuery.data) ? fxQuery.data : undefined);
-  const goldValuation = valueGoldHoldings(goldHoldings, fx, goldQuote.data);
 
   const isLoading =
     binance.isLoading ||
@@ -176,52 +155,6 @@ export function Dashboard() {
   const brokerById = (b: StockBroker) =>
     stocks.data?.brokers.find((x) => x.broker === b);
 
-  // FX for bank cash. Prefer the rates that came with /api/stocks (always
-  // present alongside stocks data); fall back to the standalone /api/fx
-  // query so the bank cash USD value still works even when no broker is
-  // configured.
-  const bankCashUsd = (currency: string, amount: number): number => {
-    if (!fx) return currency === 'USD' ? amount : 0;
-    if (currency === 'USD') return amount;
-    if (currency === 'CNY') return amount * fx.cnyUsd;
-    if (currency === 'HKD') return amount * fx.hkdUsd;
-    if (currency === 'KRW') return amount * fx.krwUsd;
-    return 0;
-  };
-  const bankCashValue = bankAccounts.reduce(
-    (s, a) => s + bankCashUsd(a.currency, a.amount),
-    0
-  );
-
-  const stockBreakdown = (['ths', 'longport', 'ibkr'] as StockBroker[])
-    .map((b) => {
-      const d = brokerById(b);
-      if (!d || d.totalUsdValue === 0) return null;
-      return { label: BROKER_LABEL[b], value: d.totalUsdValue, isLoading: stocks.isFetching };
-    })
-    .filter((x): x is { label: string; value: number; isLoading: boolean } => !!x);
-
-  const breakdown = [
-    binance.data?.configured !== false && { label: 'Binance', value: binance.data?.totalUsdValue ?? 0, isLoading: binance.isFetching },
-    okx.data?.configured !== false && { label: 'OKX', value: okx.data?.totalUsdValue ?? 0, isLoading: okx.isFetching },
-    deribit.data?.configured !== false && { label: 'Deribit', value: deribit.data?.totalUsdValue ?? 0, isLoading: deribit.isFetching },
-    {
-      label: '链上',
-      isLoading: onchain.isLoading,
-      value:
-        onchain.data?.reduce(
-          (sum: number, w: { totalUsdValue: number }) => sum + w.totalUsdValue,
-          0
-        ) ?? 0,
-    },
-    ...stockBreakdown,
-    (bankCashValue > 0 || (bankNeedsFx && !fx && fxQuery.isFetching)) && {
-      label: '银行', value: bankCashValue, isLoading: bankNeedsFx && !fx && fxQuery.isFetching,
-    },
-    ...customAssets.map((a) => ({ label: a.name, value: a.value })),
-    goldHoldings.length > 0 && { label: '黄金', value: goldValuation.totalUsd ?? NaN, isLoading: !goldValuation.complete && (goldQuote.isLoading || fxQuery.isLoading) },
-  ].filter((item): item is { label: string; value: number; isLoading?: boolean } => !!item);
-
   // Category-level rollup: the high-level "where are my eggs" view. We can't
   // just sum each exchange's totalUsdValue under "加密" because stablecoins
   // sitting in spot wallets are conceptually cash. classify* functions split
@@ -242,15 +175,9 @@ export function Dashboard() {
     binCat.cash + okxCat.cash + onCat.cash + stockCashValue + bankCashValue;
   const otherValue = customAssets.reduce((s, a) => s + a.value, 0) + (goldValuation.totalUsd ?? NaN);
 
-  const classificationAssets = buildClassificationAssets({
-    binance: binance.data, okx: okx.data, deribit: deribit.data, onchain: onchain.data, stocks: stocks.data,
-    banks: bankAccounts.map((account) => ({ ...account, valueUsd: bankCashUsd(account.currency, account.amount) })),
-    customAssets,
-    gold: goldValuation.items,
-  });
+  const classificationAssets = buildClassificationAssets(classificationInput);
   const categoryBreakdown = goldValuation.complete ? aggregateAssetCategories(classificationAssets, categoryConfig).filter((item) => item.value !== 0) : [];
 
-  const assetsValue = breakdown.reduce((sum, item) => sum + item.value, 0);
   const liabilityValuation = valueLiabilities(liabilities, fx);
   const accountBreakdown = combineAShareLiabilities(breakdown, BROKER_LABEL.ths, liabilityValuation.totalUsd);
   const totalValue = accountBreakdown.reduce((sum, item) => sum + item.value, 0);
@@ -353,11 +280,11 @@ export function Dashboard() {
           assetAllocation: categoryBreakdown.map(({ id, label, value }) => ({ id, label, value })),
           liabilities: liabilityValuation.items,
           gold: goldValuation.items.filter((h): h is typeof h & { valueUsd: number } => h.valueUsd !== null),
-          banks: bankAccounts.map((a) => ({
+          banks: banks.map((a) => ({
             bank: a.bank,
             currency: a.currency,
             amount: a.amount,
-            valueUsd: bankCashUsd(a.currency, a.amount),
+            valueUsd: a.valueUsd,
             note: a.note,
           })),
           portfolio: {

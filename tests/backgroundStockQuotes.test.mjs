@@ -4,7 +4,7 @@ import { createTsLoader } from './helpers/loadTs.mjs';
 
 const clock = '2026-10-16T02:00:00.000Z';
 const clientId = '11111111-1111-4111-8111-111111111111';
-function stockRoute({ brokerFails = false, empty = false } = {}) {
+function stockRoute({ brokerFails = false, empty = false, onlyOptions = false } = {}) {
   const subscriptions = [];
   const position = { id: 'ib-stock', broker: 'ibkr', market: 'US', symbol: 'NVDA', shares: 10, costBasis: 80, apiPnl: 200, kind: 'stock' };
   const options = [1, 2].map(index => ({ ...position, id: `ib-option-${index}`, shares: index, multiplier: 100, kind: 'option', apiPnl: 10 }));
@@ -22,8 +22,8 @@ function stockRoute({ brokerFails = false, empty = false } = {}) {
     '@/lib/ibkr/flex': { fetchIbkrSnapshot: async () => {
       if (brokerFails) throw new Error('broker unavailable');
       return empty ? { positions: [], cash: [], quotes: [] } : {
-        positions: [position, ...options], cash: [], quotes: [
-          { positionId: position.id, market: 'US', symbol: 'NVDA', price: 100, currency: 'USD' },
+        positions: onlyOptions ? options : [position, ...options], cash: [], quotes: [
+          ...(onlyOptions ? [] : [{ positionId: position.id, market: 'US', symbol: 'NVDA', price: 100, currency: 'USD' }]),
           ...options.map((option, index) => ({ positionId: option.id, market: 'US', symbol: 'NVDA', price: 5 + index, currency: 'USD' })),
         ],
       };
@@ -52,6 +52,16 @@ test('holding quotes retain the real market clock and revalue stocks without ass
   assert.deepEqual(queried.find(([market]) => market === 'US')[1], ['NVDA']);
   assert.deepEqual(subscriptions.find(([, source]) => source === 'ibkr')[2], [{ market: 'US', symbol: 'NVDA' }]);
   assert.deepEqual(subscriptions.find(([, source]) => source === 'manual')[2], [{ market: 'A', symbol: '600519' }]);
+});
+
+test('shared portfolio quotes include an option underlying without changing contract marks', async () => {
+  const { run, queried } = stockRoute({ onlyOptions: true });
+  const response = await run([]);
+  const data = await response.json();
+  assert.deepEqual(queried.find(([market]) => market === 'US')[1], ['NVDA']);
+  assert.deepEqual(data.underlyingQuotes.map(q => [q.symbol, q.price]), [['NVDA', 150]]);
+  const positions = data.brokers.find(broker => broker.broker === 'ibkr').positions;
+  assert.deepEqual(positions.map(p => [p.kind, p.price]), [['option', 5], ['option', 6]]);
 });
 
 test('a failed broker fetch preserves its registered symbols while a genuine empty account removes them', async () => {

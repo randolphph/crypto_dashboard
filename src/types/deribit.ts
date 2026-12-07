@@ -6,6 +6,7 @@ export interface DeribitPosition {
   size: number;
   average_price: number;
   mark_price: number;
+  index_price?: number;
   floating_profit_loss: number;
   total_profit_loss: number;
   kind: string;

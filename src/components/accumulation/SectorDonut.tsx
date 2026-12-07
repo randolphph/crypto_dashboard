@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import type { SectorRollup } from '@/lib/accumulation/derive';
+import { sectorSliceValue, type SectorRollup } from '@/lib/accumulation/derive';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
 
 import { WaterCircle } from './WaterCircle';
@@ -37,6 +37,8 @@ interface Props {
   activeSector: string | null;
   onHover: (sector: string | null) => void;
   onTogglePin: (sector: string) => void;
+  portfolio?: 'AI' | 'Crypto';
+  sizeBy?: 'net' | 'absolute';
 }
 
 export function SectorDonut({
@@ -47,6 +49,8 @@ export function SectorDonut({
   activeSector,
   onHover,
   onTogglePin,
+  portfolio,
+  sizeBy = 'net',
 }: Props) {
   const { fmtUsd, hidden, percentHidden } = usePrivacyFormat();
 
@@ -56,8 +60,8 @@ export function SectorDonut({
       rollups.forEach((r) => {
         rollupBySector.set(r.sector, r);
       });
-      const withHoldings = rollups.filter((r) => r.currentValue > 0);
-      const totalCurrent = withHoldings.reduce((s, r) => s + r.currentValue, 0);
+      const withHoldings = rollups.map(rollup => ({ sector: rollup.sector, value: sectorSliceValue(rollup, sizeBy) })).filter(row => row.value > 0);
+      const totalCurrent = withHoldings.reduce((sum, row) => sum + row.value, 0);
       const gapValue = totalCurrent * GAP_RATIO;
 
       const ring: RingSlice[] = [];
@@ -67,10 +71,10 @@ export function SectorDonut({
         ring.push({
           sector: r.sector,
           kind: 'holding',
-          value: r.currentValue,
+          value: r.value,
           color,
         });
-        labels.push({ sector: r.sector, value: r.currentValue });
+        labels.push({ sector: r.sector, value: r.value });
         // Spacer after every sector (including the last → uniform gaps).
         if (gapValue > 0 && idx < withHoldings.length) {
           ring.push({ sector: '', kind: 'gap', value: gapValue, color: '' });
@@ -84,7 +88,7 @@ export function SectorDonut({
         totalCurrent,
         hasData: withHoldings.length > 0,
       };
-    }, [rollups, sectorColors]);
+    }, [rollups, sectorColors, sizeBy]);
 
   if (!hasData) {
     return (
@@ -116,8 +120,7 @@ export function SectorDonut({
     const anchor = compact ? 'middle' : x >= cx ? 'start' : 'end';
     const dim = activeSector && activeSector !== sector;
     // Share of current real holdings = this sector's wedge size in the ring.
-    const pct =
-      totalCurrent > 0 ? Math.round((value / totalCurrent) * 100) : 0;
+    const pct = totalCurrent > 0 ? (value / totalCurrent) * 100 : 0;
     return (
       <text
         x={x}
@@ -132,6 +135,7 @@ export function SectorDonut({
         paintOrder="stroke"
         opacity={dim ? 0.3 : 1}
         className="cursor-pointer"
+        data-sector-label={sector}
         onMouseEnter={() => onHover(sector)}
         onMouseLeave={() => onHover(null)}
         onClick={() => onTogglePin(sector)}
@@ -143,7 +147,7 @@ export function SectorDonut({
           fontWeight={600}
           opacity={compact ? 1 : 0.8}
         >
-          {percentHidden ? '**%' : `${pct}%`}
+          {percentHidden ? '**%' : sizeBy === 'absolute' && pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`}
         </tspan>
       </text>
     );
@@ -162,7 +166,7 @@ export function SectorDonut({
     <div className="relative w-full max-w-xl">
       {/* 水位球保留在板块圆环中心，与现有 cx/cy 对齐。 */}
       <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-        <WaterCircle progress={progress} pendingBudget={pendingBudget} hidden={hidden} percentHidden={percentHidden} />
+        <WaterCircle progress={progress} pendingBudget={pendingBudget} hidden={hidden} percentHidden={percentHidden} portfolio={portfolio} />
       </div>
       <ResponsiveContainer width="100%" height={440}>
         <PieChart>
@@ -197,6 +201,7 @@ export function SectorDonut({
               return (
                 <Cell
                   key={`${s.sector}-${s.kind}-${i}`}
+                  data-sector-wedge={s.sector}
                   fill={s.color}
                   fillOpacity={sliceOpacity(s.sector)}
                   stroke="var(--background)"
@@ -231,8 +236,8 @@ export function SectorDonut({
               if (!sector) return null;
               const r = rollupBySector.get(sector);
               if (!r) return null;
-              const currentShare =
-                totalCurrent > 0 ? r.currentValue / totalCurrent : 0;
+              const sliceValue = sectorSliceValue(r, sizeBy);
+              const currentShare = totalCurrent > 0 ? sliceValue / totalCurrent : 0;
               const color = sectorColors.get(sector) ?? 'var(--muted-foreground)';
               return (
                 <div role="tooltip" data-sector-tooltip className="min-w-[320px] rounded-lg border bg-popover px-5 py-4 text-base text-popover-foreground shadow-lg">
@@ -255,11 +260,11 @@ export function SectorDonut({
                           }}
                         />
                       </span>
-                      当前构成 {percentHidden ? '**%' : `${(currentShare * 100).toFixed(1)}%`}
+                      {sizeBy === 'absolute' ? '绝对市值占比' : '当前构成'} {percentHidden ? '**%' : `${(currentShare * 100).toFixed(1)}%`}
                     </span>
                   </p>
                   <p className="mt-1.5 text-sm text-muted-foreground tabular-nums tracking-wide">
-                    当前真实仓位 {hidden ? '****' : fmtUsd(r.currentValue)}
+                    {sizeBy === 'absolute' ? '持仓净值' : '当前真实仓位'} {hidden ? '****' : fmtUsd(r.currentValue)}
                   </p>
                   <div className="mt-3 space-y-2.5">
                     {r.members.length === 0 && (
@@ -268,10 +273,9 @@ export function SectorDonut({
                       </p>
                     )}
                     {r.members.map((m) => {
-                      const holdingShare =
-                        r.currentValue > 0
-                          ? m.currentValue / r.currentValue
-                          : 0;
+                      const holdingShare = sliceValue > 0
+                        ? (sizeBy === 'absolute' ? m.absoluteValue ?? Math.abs(m.currentValue) : m.currentValue) / sliceValue
+                        : 0;
                       return (
                         <div key={m.symbol} className="flex items-center gap-2.5">
                           <MemberRing

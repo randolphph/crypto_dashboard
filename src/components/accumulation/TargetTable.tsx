@@ -12,14 +12,13 @@ import {
 } from '@/components/ui/table';
 import {
   displayName,
-  type DerivedTarget,
+  formatAllocationPrice,
+  type AllocationHolding,
 } from '@/lib/accumulation/derive';
-import { MARKET_CURRENCY } from '@/types/stocks';
-import { formatCurrency } from '@/lib/format';
 import { sortTargets, type TargetSortKey as SortKey } from '@/lib/accumulation/sort';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
 import { cn } from '@/lib/utils';
-import { StockLogo } from './StockLogo';
+import { PositionLogo } from './PositionLogo';
 import { PriceAge } from '@/components/common/PriceAge';
 import { PositionLimitCell } from './PositionLimitCell';
 import { derivePositionLimit } from '@/lib/accumulation/positionLimit';
@@ -67,14 +66,19 @@ export function TargetTable({
   totalPortfolioUsd,
   onOpenSettings,
   onDelete,
+  portfolio = 'AI',
+  emptyMessage = '暂无加仓标的',
 }: {
-  derived: DerivedTarget[];
+  derived: AllocationHolding[];
   sectorColors: ReadonlyMap<string, string>;
   activeSector?: string | null;
   totalPortfolioUsd: number;
   onOpenSettings: (id?: string) => void;
-  onDelete: (id: string) => void;
+  onDelete?: (id: string) => void;
+  portfolio?: 'AI' | 'Crypto';
+  emptyMessage?: string;
 }) {
+  const isCrypto = portfolio === 'Crypto';
   const { fmtUsd, hidden, percentHidden } = usePrivacyFormat();
   const [sortKey, setSortKey] = useState<SortKey>('currentValue');
   const [asc, setAsc] = useState(false);
@@ -97,7 +101,7 @@ export function TargetTable({
   if (derived.length === 0) {
     return (
       <div className="flex h-32 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
-        暂无加仓标的
+        {emptyMessage}
       </div>
     );
   }
@@ -119,12 +123,12 @@ export function TargetTable({
             <SortHeader label="盈亏" k="pnlUsd" sortKey={sortKey} asc={asc} onSort={onSort} className="text-center" />
             <SortHeader label="今日%" k="changePct" sortKey={sortKey} asc={asc} onSort={onSort} />
             <TableHead className="text-center">现价</TableHead>
-            <TableHead className="text-center" title="每股成本，与现价使用相同币种；多账户按持股数量加权">成本价</TableHead>
+            <TableHead className="text-center" title={isCrypto ? '按可核对的持仓数量加权，成本不全时留空' : '每股成本，与现价使用相同币种；多账户按持股数量加权'}>成本价</TableHead>
             <TableHead className="text-center">数量</TableHead>
             <SortHeader label="板块" k="sector" sortKey={sortKey} asc={asc} onSort={onSort} />
-            <TableHead className="w-10 text-center">
+            {onDelete && <TableHead className="w-10 text-center">
               <span className="sr-only">操作</span>
-            </TableHead>
+            </TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -135,7 +139,8 @@ export function TargetTable({
               !!activeSector && d.target.sector === activeSector;
             const sectorDimmed =
               !!activeSector && d.target.sector !== activeSector;
-            const positionLimit = derivePositionLimit(d.currentValue, totalPortfolioUsd, d.target.positionLimitShare);
+            const valuedPosition = d.valuationIncomplete ? NaN : d.currentValue;
+            const positionLimit = derivePositionLimit(valuedPosition, totalPortfolioUsd, d.target.positionLimitShare);
             const progress = percentHidden ? null : positionLimit.progress;
             const fill = `color-mix(in srgb, var(--${positionLimit.band === 'low' ? 'positive' : positionLimit.band === 'medium' ? 'warning' : 'negative'}) var(--accumulation-tier-fill-opacity), transparent)`;
             return (
@@ -156,11 +161,7 @@ export function TargetTable({
             >
               <TableCell>
                 <div className="flex items-center justify-center gap-1.5">
-                  <StockLogo
-                    key={`${d.target.market}:${d.target.symbol}`}
-                    market={d.target.market}
-                    symbol={d.target.symbol}
-                  />
+                  <PositionLogo key={d.target.id} {...d.target} />
                   {(() => {
                     const label = displayName(
                       d.target.market,
@@ -189,11 +190,13 @@ export function TargetTable({
                 </div>
               </TableCell>
               <TableCell className="text-center tabular-nums">
-                {d.isHeld ? hidden ? '****' : fmtUsd(d.currentValue) : '—'}
+                {d.isHeld && (!d.valuationIncomplete || d.currentValue !== 0) ? hidden ? '****' : fmtUsd(d.currentValue) : '—'}
+                {d.valuationIncomplete && <p className="text-[10px] text-warning">估值待补全</p>}
+                {isCrypto && !!d.holdingSources?.length && <p className="mx-auto max-w-48 whitespace-normal text-[10px] text-muted-foreground" title={d.holdingSources.join('；')}>{d.holdingSources.join(' / ')}</p>}
                 {!!d.mappedSources?.length && <p className="mx-auto max-w-48 whitespace-normal text-[10px] text-muted-foreground" title={d.mappedSources.join('；')}>含标记美股 · {d.mappedSources.join(' / ')}</p>}
               </TableCell>
               <TableCell className="text-center tabular-nums">
-                <PositionLimitCell symbol={d.target.symbol} currentValue={d.currentValue} totalPortfolioUsd={totalPortfolioUsd} limitShare={d.target.positionLimitShare} onOpenSettings={() => onOpenSettings(d.target.id)} />
+                <PositionLimitCell symbol={d.target.symbol} currentValue={valuedPosition} totalPortfolioUsd={totalPortfolioUsd} limitShare={d.target.positionLimitShare} onOpenSettings={() => onOpenSettings(d.target.id)} />
               </TableCell>
               <TableCell className="text-center tabular-nums">
                 {d.pnlUsd !== null ? (
@@ -223,7 +226,7 @@ export function TargetTable({
               <TableCell className="text-center tabular-nums">
                 {d.livePrice !== null ? (
                   <span className="inline-flex flex-col items-center">
-                    <span>{hidden ? '****' : formatCurrency(d.livePrice, MARKET_CURRENCY[d.target.market])}</span>
+                    <span>{hidden ? '****' : formatAllocationPrice(d.livePrice, d.target.market)}</span>
                     <PriceAge updatedAt={d.priceUpdatedAt} source={d.priceSource} status={d.priceStatus} />
                   </span>
                 ) : (
@@ -232,8 +235,8 @@ export function TargetTable({
               </TableCell>
               <TableCell className="text-center tabular-nums">
                 {d.costBasisLocal !== null
-                  ? <span title="复用资产看板持仓成本；多账户按股数加权，代币按填写的每枚对应股数换算">{hidden ? '****' : formatCurrency(d.costBasisLocal, MARKET_CURRENCY[d.target.market])}</span>
-                  : <span className="text-muted-foreground" title="暂无完整的股票成本数据">—</span>}
+                  ? <span title={isCrypto ? '复用账户已覆盖持仓的成本' : '复用资产看板持仓成本；多账户按股数加权，代币按填写的每枚对应股数换算'}>{hidden ? '****' : formatAllocationPrice(d.costBasisLocal, d.target.market)}</span>
+                  : <span className="text-muted-foreground" title="暂无完整的持仓成本数据">—</span>}
               </TableCell>
               <TableCell className="text-center tabular-nums">
                 {d.quantities.length ? d.quantities.map((quantity, index) => <div key={index} title={quantity.source}>
@@ -243,7 +246,7 @@ export function TargetTable({
               <TableCell className="text-muted-foreground">
                 {d.target.sector || '—'}
               </TableCell>
-              <TableCell className="px-2 text-center">
+              {onDelete && <TableCell className="px-2 text-center">
                 <button
                   type="button"
                   onClick={() => {
@@ -262,7 +265,7 @@ export function TargetTable({
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
-              </TableCell>
+              </TableCell>}
             </TableRow>
             );
           })}

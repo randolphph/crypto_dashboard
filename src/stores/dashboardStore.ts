@@ -5,6 +5,8 @@ import type { SnapshotPayload } from '@/types/snapshot';
 interface DashboardState {
   aiHoldingsView: 'chart' | 'table';
   setAiHoldingsView: (view: 'chart' | 'table') => void;
+  cryptoHoldingsView: 'chart' | 'table';
+  setCryptoHoldingsView: (view: 'chart' | 'table') => void;
   refreshInterval: number;
   setRefreshInterval: (interval: number) => void;
   // Timestamp (ms since epoch) of the last refresh. Stored as a number so
@@ -26,6 +28,8 @@ export const useDashboardStore = create<DashboardState>()(
     (set) => ({
       aiHoldingsView: 'chart',
       setAiHoldingsView: (view) => set({ aiHoldingsView: view }),
+      cryptoHoldingsView: 'table',
+      setCryptoHoldingsView: (view) => set({ cryptoHoldingsView: view }),
       refreshInterval: 60,
       setRefreshInterval: (interval) => set({ refreshInterval: interval }),
       lastRefreshed: null,
@@ -44,6 +48,7 @@ export const useDashboardStore = create<DashboardState>()(
       partialize: (state) => ({
         refreshInterval: state.refreshInterval,
         aiHoldingsView: state.aiHoldingsView,
+        cryptoHoldingsView: state.cryptoHoldingsView,
       }),
     }
   )

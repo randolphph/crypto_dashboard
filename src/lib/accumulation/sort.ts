@@ -1,13 +1,13 @@
-import type { DerivedTarget } from './derive';
+import type { AllocationHolding } from './derive';
 
 export type TargetSortKey = 'symbol' | 'sector' | 'currentValue' | 'tier' | 'pnlUsd' | 'changePct';
 
-export function sortTargets(
-  targets: DerivedTarget[],
+export function sortTargets<T extends AllocationHolding>(
+  targets: T[],
   key: TargetSortKey,
   ascending: boolean,
   activeSector?: string | null
-): DerivedTarget[] {
+): T[] {
   return [...targets].sort((a, b) => {
     if (activeSector) {
       const am = (a.target.sector || '未分类') === activeSector ? 0 : 1;

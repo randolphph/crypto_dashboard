@@ -82,6 +82,7 @@ export async function fetchDeribitPositions(
     size: number;
     average_price: number;
     mark_price: number;
+    index_price?: number;
     floating_profit_loss: number;
     total_profit_loss: number;
     kind: string;
@@ -97,6 +98,7 @@ export async function fetchDeribitPositions(
     size: p.size,
     average_price: p.average_price,
     mark_price: p.mark_price,
+    index_price: p.index_price,
     floating_profit_loss: p.floating_profit_loss,
     total_profit_loss: p.total_profit_loss,
     kind: p.kind,

@@ -44,6 +44,8 @@ export interface StockPosition {
   optionType?: 'call' | 'put';
   expiry?: string;
   strike?: number;
+  // Per-underlying-share option Delta from a market data provider.
+  delta?: number;
   ledgerAccountId?: string;
 }
 
@@ -60,6 +62,7 @@ export interface StockQuote {
   priceSource?: string;
   priceStatus?: 'ok' | 'stale' | 'closed' | 'error' | 'fallback';
   changePct?: number;
+  delta?: number;
   name?: string;
   error?: string;
 }
@@ -103,6 +106,7 @@ export interface BrokerData {
   totalUsdValue: number;
   totalPnlUsd: number;
   apiError?: string;
+  apiConfigured?: boolean;
 }
 
 export interface FxRates {
@@ -113,6 +117,7 @@ export interface FxRates {
 
 export interface StocksData {
   brokers: BrokerData[];
+  underlyingQuotes?: StockQuote[];
   fx: FxRates;
   lastUpdated: string;
   dataQuality?: {

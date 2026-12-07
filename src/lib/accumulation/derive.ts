@@ -7,7 +7,9 @@ import type {
 } from '@/types/stocks';
 import type { MappedStockHolding } from '@/lib/portfolio/assetStockMapping';
 import Decimal from 'decimal.js';
-import { BROKER_LABEL } from '@/types/stocks';
+import { BROKER_LABEL, MARKET_CURRENCY } from '@/types/stocks';
+import { formatCurrency } from '@/lib/format';
+import { formatCostPriceUsd } from '@/lib/portfolio/acquisitionCost';
 
 // Within this fraction of an anchor price (or already through it) a tier counts
 // as "接近触发" and the row gets flagged — provided the gate/sector is armed.
@@ -37,37 +39,47 @@ export interface HoldingQuantity {
   source?: string;
 }
 
-export interface DerivedTarget {
+export type AllocationMarket = StockMarket | 'CRYPTO';
+
+export type AllocationTarget = Pick<AccumulationTarget, 'id' | 'symbol' | 'sector' | 'positionLimitShare'> & {
+  market: AllocationMarket;
+  iconSrc?: string;
+  iconSymbol?: string;
+};
+
+export function formatAllocationPrice(price: number, market: AllocationMarket): string {
+  return market === 'CRYPTO' ? formatCostPriceUsd(price) : formatCurrency(price, MARKET_CURRENCY[market]);
+}
+
+export interface AllocationHolding {
   quantities: HoldingQuantity[];
   mappedSources?: string[];
   holdingSources?: string[];
-  target: AccumulationTarget;
-  // Display name from live data (A/HK stocks); null when unknown.
+  target: AllocationTarget;
   name: string | null;
-  // Effective MA20 used for the anchor ladder: the server-computed value when
-  // available, otherwise the plan's manual ma20.
-  ma20: number;
-  ma20IsLive: boolean;
   livePrice: number | null;
   priceUpdatedAt: string | null;
   priceSource?: string;
   priceStatus?: StockQuote['priceStatus'];
-  // Whether this target is an existing holding in the dashboard feed. Not-held
-  // (watch-list) names have currentValue 0 and price sourced from /api/quotes.
   isHeld: boolean;
+  valuationIncomplete?: boolean;
   currentValue: number;
-  // Shared straight from the dashboard's enriched position — only meaningful
-  // when held. costBasisLocal is the avg cost per share in local currency.
+  absoluteValue?: number;
   pnlUsd: number | null;
   pnlPct: number | null;
   changePct: number | null;
   costBasisLocal: number | null;
-  tiers: DerivedTier[];
-  // 0..1 closeness to the nearest not-yet-triggered tier (1 = at/through an
-  // anchor). Independent of the gate so sorting/coloring still works when the
-  // gate is closed; `flagged` is the gated version used for the alert state.
-  proximity: number;
   nearestTierLevel: 1 | 2 | 3 | null;
+  proximity: number;
+}
+
+export interface DerivedTarget extends AllocationHolding {
+  target: AccumulationTarget;
+  // Effective MA20 used for the anchor ladder: the server-computed value when
+  // available, otherwise the plan's manual ma20.
+  ma20: number;
+  ma20IsLive: boolean;
+  tiers: DerivedTier[];
   sectorArmed: boolean;
   flagged: boolean;
 }
@@ -77,6 +89,7 @@ export interface SectorMember {
   // Display label (stock name for A/HK, else symbol).
   label: string;
   currentValue: number;
+  absoluteValue?: number;
 }
 
 export interface SectorRollup {
@@ -118,7 +131,7 @@ interface LiveMatch {
 // stock name when we have one (from live position data or the watch quote).
 // US symbols are letter tickers, so keep those as-is.
 export function displayName(
-  market: StockMarket,
+  market: AllocationMarket,
   symbol: string,
   name?: string | null
 ): string {
@@ -435,7 +448,7 @@ export function orphanHoldings(
     .sort((a, b) => b.currentValue - a.currentValue);
 }
 
-export function rollupSectors(derived: DerivedTarget[]): SectorRollup[] {
+export function rollupSectors(derived: AllocationHolding[]): SectorRollup[] {
   const map = new Map<string, SectorRollup>();
   for (const d of derived) {
     const key = d.target.sector || '未分类';
@@ -449,6 +462,7 @@ export function rollupSectors(derived: DerivedTarget[]): SectorRollup[] {
       symbol: d.target.symbol,
       label: displayName(d.target.market, d.target.symbol, d.name),
       currentValue: d.currentValue,
+      absoluteValue: d.absoluteValue,
     });
     map.set(key, row);
   }
@@ -456,6 +470,11 @@ export function rollupSectors(derived: DerivedTarget[]): SectorRollup[] {
   for (const r of out)
     r.members.sort((a, b) => b.currentValue - a.currentValue);
   return out.sort((a, b) => b.currentValue - a.currentValue);
+}
+
+export function sectorSliceValue(rollup: SectorRollup, basis: 'net' | 'absolute'): number {
+  return basis === 'net' ? Math.max(0, rollup.currentValue) :
+    rollup.members.reduce((sum, member) => sum + (member.absoluteValue ?? Math.abs(member.currentValue)), 0);
 }
 
 export function deriveFunding(

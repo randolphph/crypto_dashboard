@@ -31,15 +31,15 @@ export function getPositionBudget(targets: PlannedLimit[], targetPortfolioShare:
 // Previous targets are supplied only for interactive edits. Old overallocated
 // plans may be repaired gradually, but cannot increase their allocation. New
 // imports and total-budget changes always require a valid complete allocation.
-export function assertPositionBudget(targets: PlannedLimit[], targetPortfolioShare: number, previousTargets?: PlannedLimit[]) {
-  if (!Number.isFinite(targetPortfolioShare) || targetPortfolioShare < 0 || targetPortfolioShare > 1) throw new Error('AI 总仓位需在 0% 到 100% 之间');
+export function assertPositionBudget(targets: PlannedLimit[], targetPortfolioShare: number, previousTargets?: PlannedLimit[], portfolio = 'AI') {
+  if (!Number.isFinite(targetPortfolioShare) || targetPortfolioShare < 0 || targetPortfolioShare > 1) throw new Error(`${portfolio} 总仓位需在 0% 到 100% 之间`);
   const allocated = plannedSum(targets);
   if (allocated.lte(targetPortfolioShare)) return;
   if (previousTargets) {
     const previous = plannedSum(previousTargets);
     if (previous.gt(targetPortfolioShare) && allocated.lte(previous)) return;
   }
-  throw new Error(`标的上限合计 ${pct(allocated.toNumber())}，超过 AI 总仓位 ${pct(targetPortfolioShare)}，请调低分配比例`);
+  throw new Error(`标的上限合计 ${pct(allocated.toNumber())}，超过 ${portfolio} 总仓位 ${pct(targetPortfolioShare)}，请调低分配比例`);
 }
 
 export function derivePositionLimit(currentValue: number, totalPortfolioUsd: number, limitShare?: number) {

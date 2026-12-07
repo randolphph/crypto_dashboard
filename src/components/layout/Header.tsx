@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Activity, BarChart3, RadioTower, Target, Settings, ScrollText } from 'lucide-react';
+import { Activity, BarChart3, Bitcoin, RadioTower, Target, Settings, ScrollText } from 'lucide-react';
 import { ThemeToggle } from '@/components/common/ThemeToggle';
 import { PrivacyToggle } from '@/components/common/PrivacyToggle';
 import { RefreshControl } from '@/components/dashboard/RefreshControl';
@@ -16,6 +16,7 @@ const navItems = [
   { href: '/copy-trading', label: '量化跟单', icon: RadioTower },
   { href: '/transactions', label: '交易账本', icon: ScrollText },
   { href: '/accumulation', label: 'AI 仓位', icon: Target },
+  { href: '/crypto', label: 'Crypto 仓位', icon: Bitcoin },
   { href: '/settings', label: '设置', icon: Settings },
 ];
 
@@ -29,14 +30,14 @@ export function Header() {
           <BarChart3 className="h-6 w-6" />
           <span className="hidden text-lg font-bold xl:inline">Crypto Dashboard</span>
         </div>
-        <nav className="flex items-center gap-0 sm:gap-1">
+        <nav className="flex min-w-0 items-center gap-0 overflow-x-auto sm:gap-1">
           {navItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               aria-label={item.label}
               className={cn(
-                'flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground sm:px-3',
+                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-2 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground sm:px-3',
                 pathname === item.href
                   ? 'bg-accent text-accent-foreground'
                   : 'text-muted-foreground'

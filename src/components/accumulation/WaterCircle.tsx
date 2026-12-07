@@ -35,11 +35,13 @@ export function WaterCircle({
   pendingBudget,
   hidden,
   percentHidden,
+  portfolio = 'AI',
 }: {
   progress: number;
   pendingBudget: number;
   hidden: boolean;
   percentHidden: boolean;
+  portfolio?: 'AI' | 'Crypto';
 }) {
   const id = useId();
   const reducedMotion = useSyncExternalStore(subscribeMotion, getReducedMotion, () => true);
@@ -74,7 +76,7 @@ export function WaterCircle({
   return (
     <button
       type="button"
-      aria-label="AI 仓位水位球，点击重播动画"
+      aria-label={`${portfolio} 仓位水位球，点击重播动画`}
       onClick={() => setReplayKey(key => key + 1)}
       className="pointer-events-auto block w-[200px] max-w-[50%] cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
       data-position-water-circle
@@ -82,17 +84,17 @@ export function WaterCircle({
       <svg
         key={replayKey}
         role="progressbar"
-        aria-label="AI 目标完成度"
+        aria-label={`${portfolio} 目标完成度`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percentHidden || !Number.isFinite(progress) ? undefined : Math.round(pct * 100)}
-        aria-valuetext={percentHidden ? '已隐藏' : `${Math.round(pct * 100)}%，待加额度 ${pendingAmount}`}
+        aria-valuetext={percentHidden ? '已隐藏' : Number.isFinite(progress) ? `${Math.round(pct * 100)}%，待加额度 ${pendingAmount}` : '目标尚未设置或等待完整估值'}
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
         className="block h-auto w-full drop-shadow-sm"
       >
-        <title>{percentHidden ? 'AI 仓位已隐藏' : `${Math.round(pct * 100)}% · 待加额度 ${pendingAmount}`}</title>
+        <title>{percentHidden ? `${portfolio} 仓位已隐藏` : `${Number.isFinite(progress) ? `${Math.round(pct * 100)}%` : '—'} · 待加额度 ${pendingAmount}`}</title>
         <defs>
           <clipPath id={clipId}>
             <circle cx={r} cy={r} r={r - 2} />

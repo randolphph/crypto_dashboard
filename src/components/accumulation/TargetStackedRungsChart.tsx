@@ -4,13 +4,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { buildStackedRungsModel, buildCapacityAxis, CAPACITY_BASE, CAPACITY_HEIGHT } from '@/lib/accumulation/stackedRungs';
-import { displayName, type DerivedTarget } from '@/lib/accumulation/derive';
+import { displayName, formatAllocationPrice, type AllocationHolding } from '@/lib/accumulation/derive';
 import { sortTargets, type TargetSortKey } from '@/lib/accumulation/sort';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
-import { formatCurrency } from '@/lib/format';
-import { MARKET_CURRENCY } from '@/types/stocks';
 import { cn } from '@/lib/utils';
-import { StockLogo } from './StockLogo';
+import { PositionLogo } from './PositionLogo';
 import { PriceAge } from '@/components/common/PriceAge';
 
 const shareLabel = (value: number) => value.toLocaleString('zh-CN', { style: 'percent', maximumSignificantDigits: 3 });
@@ -20,8 +18,9 @@ const shareLabel = (value: number) => value.toLocaleString('zh-CN', { style: 'pe
 // three bands with one-rung separators, deterministic rung widths/opacity,
 // baseline and staggered reveal. Column heights share a total-asset scale;
 // each rung is 1% of its own cap, and opacity represents current exposure.
-export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSector, activationKey }: {
-  derived: DerivedTarget[]; totalPortfolioUsd: number; activeSector?: string | null; activationKey: number;
+export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSector, activationKey, portfolio = 'AI', emptyMessage = '暂无加仓标的' }: {
+  derived: AllocationHolding[]; totalPortfolioUsd: number; activeSector?: string | null; activationKey: number;
+  portfolio?: 'AI' | 'Crypto'; emptyMessage?: string;
 }) {
   const { fmtUsd, hidden, percentHidden } = usePrivacyFormat();
   const [sortKey, setSortKey] = useState<TargetSortKey>('currentValue');
@@ -54,7 +53,7 @@ export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSect
   const halfWidth = Math.max(13, Math.min(26, columnWidth * .17));
   const shades = ['var(--positive)', 'var(--warning)', 'var(--negative)'];
   const percent = (value: number | null) => percentHidden ? '**%' : value === null ? '—' : shareLabel(value);
-  const local = (value: number | null, target: DerivedTarget) => hidden ? '******' : value === null ? '—' : formatCurrency(value, MARKET_CURRENCY[target.target.market]);
+  const local = (value: number | null, target: AllocationHolding) => hidden ? '******' : value === null ? '—' : formatAllocationPrice(value, target.target.market);
   const d = active?.target;
   const quantityText = d?.quantities.map(q => `${hidden ? '******' : q.amount.toLocaleString('en-US', { maximumFractionDigits: 8 })} ${q.unit}${q.label ? ` ${q.label}` : ''}`).join(' / ') || '—';
   const gapUsd = active?.gap !== null && active?.gap !== undefined && Number.isFinite(totalPortfolioUsd) ? active.gap * totalPortfolioUsd : null;
@@ -70,13 +69,13 @@ export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSect
         <option value="currentValue">仓位从大到小</option><option value="pnlUsd">盈亏从高到低</option><option value="changePct">今日涨跌从高到低</option><option value="symbol">标的名称</option>
       </select>
     </div>
-    <div ref={rootRef} role="group" aria-label="AI 仓位堆叠刻度图，点击重播动画" tabIndex={0} data-replay-key={`${activationKey}:${replayKey}`}
+    <div ref={rootRef} role="group" aria-label={`${portfolio} 仓位堆叠刻度图，点击重播动画`} tabIndex={0} data-replay-key={`${activationKey}:${replayKey}`}
       className="min-w-0 cursor-pointer rounded-b-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onClick={replay} onKeyDown={event => {
         if (event.key === 'Escape') close();
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); replay(); }
       }}>
-      {rows.length === 0 ? <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">暂无加仓标的</div> : <div data-stacked-scroll className="overflow-x-auto overscroll-contain" onScroll={() => setHovered(null)}>
+      {rows.length === 0 ? <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">{emptyMessage}</div> : <div data-stacked-scroll className="overflow-x-auto overscroll-contain" onScroll={() => setHovered(null)}>
         <svg key={`${activationKey}:${replayKey}`} width={contentWidth} height={CAPACITY_HEIGHT} role="group" aria-label="各标的三段仓位上限，30%、40%、30%，非线性纵轴" className={cn('block', revealed ? 'stacked-reveal' : 'stacked-pending')}>
           {axis.ticks.map(({ value, y }) => <g key={value} data-capacity-axis-tick aria-hidden>
             <line x1={38} x2={contentWidth - 10} y1={y} y2={y} stroke="var(--border)" strokeWidth={.7} strokeDasharray={value === 0 ? undefined : '2 5'} />
@@ -109,7 +108,7 @@ export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSect
                 <text x={x} y={top + (CAPACITY_BASE - top) / 2} textAnchor="middle" fontSize={9} fill="var(--muted-foreground)">未设置</text>
               </>}
               {!percentHidden && (row.overLimit || row.belowZero || row.current === null) && <text x={x} y={Math.max(44, top - 28)} textAnchor="middle" fontSize={10} fill={row.overLimit || row.belowZero ? 'var(--negative)' : 'var(--muted-foreground)'}>{row.overLimit ? '超限' : row.belowZero ? '负仓位' : '待估值'}</text>}
-              <foreignObject x={x - 10} y={CAPACITY_BASE + 16} width={20} height={20}><StockLogo market={target.target.market} symbol={target.target.symbol} /></foreignObject>
+              <foreignObject x={x - 10} y={CAPACITY_BASE + 16} width={20} height={20}><PositionLogo {...target.target} /></foreignObject>
               <text x={x} y={CAPACITY_BASE + 52} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--foreground)" className="stacked-fade" style={{ animationDelay: `${delay}s` }}>{name.length > 7 ? `${name.slice(0, 6)}…` : name}</text>
               <text x={x} y={CAPACITY_BASE + 71} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)">当前 {percent(row.current)}</text>
               <text x={x} y={CAPACITY_BASE + 88} textAnchor="middle" fontSize={10} fill="var(--muted-foreground)">{row.limit === null ? '未设上限' : `上限 ${percent(row.limit)}`}</text>
@@ -118,14 +117,14 @@ export function TargetStackedRungsChart({ derived, totalPortfolioUsd, activeSect
         </svg>
       </div>}
     </div>
-    {active && d && createPortal(<div ref={tipRef} id={tooltipId} role="region" aria-label="AI 仓位详情" data-stacked-tooltip className="fixed z-50 overflow-y-auto rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg" style={{ ...tipPosition, width: 'min(340px, calc(100vw - 16px))', maxHeight: 'min(360px, calc(100vh - 16px))' }} onPointerLeave={() => setHovered(null)} onKeyDown={event => { if (event.key === 'Escape') close(); }}>
+    {active && d && createPortal(<div ref={tipRef} id={tooltipId} role="region" aria-label={`${portfolio} 仓位详情`} data-stacked-tooltip className="fixed z-50 overflow-y-auto rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-lg" style={{ ...tipPosition, width: 'min(340px, calc(100vw - 16px))', maxHeight: 'min(360px, calc(100vh - 16px))' }} onPointerLeave={() => setHovered(null)} onKeyDown={event => { if (event.key === 'Escape') close(); }}>
       <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2 font-semibold"><StockLogo market={d.target.market} symbol={d.target.symbol} />{displayName(d.target.market, d.target.symbol, d.name)}</div>
+        <div className="flex items-center gap-2 font-semibold"><PositionLogo {...d.target} />{displayName(d.target.market, d.target.symbol, d.name)}</div>
         <button type="button" aria-label="关闭持仓详情" onClick={close} className="rounded p-0.5 text-muted-foreground hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
       </div>
       <p className="mb-3 mt-1 text-muted-foreground">{d.target.symbol} · {d.target.sector || '未分类'}</p>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 tabular-nums">
-        <dt className="text-muted-foreground">现有仓位</dt><dd className="text-right font-medium">{fmtUsd(d.currentValue)}</dd>
+        <dt className="text-muted-foreground">现有仓位</dt><dd className="text-right font-medium">{d.valuationIncomplete && d.currentValue === 0 ? '估值待补全' : fmtUsd(d.currentValue)}</dd>
         <dt className="text-muted-foreground">占总资产</dt><dd className="text-right">{percent(active.current)}</dd>
         <dt className="text-muted-foreground">仓位上限</dt><dd className="text-right">{active.limit === null ? '未设置' : percent(active.limit)}</dd>
         <dt className="text-muted-foreground">{active.overLimit ? '已超出额度' : '距上限额度'}</dt><dd className={cn('text-right', active.overLimit && 'text-negative')}>{gapUsd === null ? '—' : fmtUsd(Math.abs(gapUsd))}</dd>

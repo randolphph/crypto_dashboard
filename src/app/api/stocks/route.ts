@@ -32,6 +32,8 @@ import {
   readJsonBody,
 } from '@/lib/http/guards';
 import { parseStocksBody } from '@/lib/http/validation';
+import { optionContract } from '@/lib/stocks/optionContract';
+import { fetchMstrOptionDeltas, mstrOptionTicker } from '@/lib/stocks/mstrOptionDeltas';
 
 const BROKERS: StockBroker[] = ['ths', 'longport', 'ibkr'];
 export const maxDuration = 35;
@@ -90,6 +92,7 @@ export async function POST(request: Request) {
   const manualCash = body.cash;
   const longportCreds = readLongportCreds(request);
   const ibkrCreds = readIbkrCreds(request);
+  const apiConfigured = { ths: false, longport: !!longportCreds, ibkr: !!ibkrCreds };
 
   // Fetch broker API data in parallel; allSettled so a single broker failure
   // doesn't take down the route.
@@ -167,11 +170,11 @@ export async function POST(request: Request) {
       longportError ? `Longport: ${longportError}` : null,
       ibkrError ? `IBKR: ${ibkrError}` : null,
     ].filter((error): error is string => !!error);
-    const brokers = emptyBrokers().map((b) => {
-      if (b.broker === 'longport' && longportCreds) return { ...b, apiError: longportError };
-      if (b.broker === 'ibkr' && ibkrCreds) return { ...b, apiError: ibkrError };
-      return b;
-    });
+    const brokers = emptyBrokers().map(b => ({
+      ...b,
+      apiConfigured: apiConfigured[b.broker],
+      apiError: b.broker === 'ibkr' ? ibkrError : b.broker === 'longport' ? longportError : undefined,
+    }));
     return Response.json(
       {
         brokers,
@@ -186,19 +189,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const uniq = (xs: string[]) => [...new Set(xs.map((s) => s.trim()))].filter(Boolean);
-  const equities = allPositions.filter(({ p }) => p.kind !== 'option');
-  const aSymbols = uniq(equities.filter(({ p }) => p.market === 'A').map(({ p }) => p.symbol));
-  const hSymbols = uniq(equities.filter(({ p }) => p.market === 'HK').map(({ p }) => p.symbol));
-  const uSymbols = uniq(equities.filter(({ p }) => p.market === 'US').map(({ p }) => p.symbol));
-  const kSymbols = uniq(equities.filter(({ p }) => p.market === 'KR').map(({ p }) => p.symbol));
+  const symbols: Record<StockMarket, Set<string>> = { A: new Set(), HK: new Set(), US: new Set(), KR: new Set() };
+  const underlyingKeys = new Set<string>();
+  for (const { p } of allPositions) {
+    const symbol = p.kind === 'option' ? optionContract(p).underlying : p.symbol.trim();
+    if (!symbol) continue;
+    symbols[p.market].add(symbol.toUpperCase());
+    if (p.kind === 'option') underlyingKeys.add(quoteKey(p.market, symbol));
+  }
 
-  const [aQuotes, hQuotes, uQuotes, kQuotes, fxResult] = await Promise.all([
-    fetchAShareQuotes(aSymbols),
-    fetchHkQuotes(hSymbols),
-    fetchUsQuotes(uSymbols),
-    fetchKrQuotes(kSymbols),
+  const [aQuotes, hQuotes, uQuotes, kQuotes, fxResult, optionDeltas] = await Promise.all([
+    fetchAShareQuotes([...symbols.A]),
+    fetchHkQuotes([...symbols.HK]),
+    fetchUsQuotes([...symbols.US]),
+    fetchKrQuotes([...symbols.KR]),
     fetchFx().catch((): null => null),
+    fetchMstrOptionDeltas(allPositions.map(({ p }) => p)),
   ]);
 
   const fx = fxResult ?? { cnyUsd: 0, hkdUsd: 0, krwUsd: 0 };
@@ -252,6 +258,7 @@ export async function POST(request: Request) {
 
   const enriched: EnrichedPosition[] = allPositions.map(({ p, source }) => {
     const q = p.kind === 'option' ? optionQuotes.get(p.id) : quoteMap.get(quoteKey(p.market, p.symbol));
+    const optionTicker = mstrOptionTicker(p);
     const price = q?.price ?? 0;
     const currency = q?.currency ?? marketCurrency(p.market);
     const mult = p.multiplier ?? 1;
@@ -281,6 +288,7 @@ export async function POST(request: Request) {
         : undefined;
     return {
       ...p,
+      delta: p.kind === 'option' ? q?.delta ?? p.delta ?? (optionTicker ? optionDeltas.get(optionTicker) : undefined) : undefined,
       price,
       priceUpdatedAt: q?.priceUpdatedAt,
       priceSource: q?.priceSource,
@@ -311,6 +319,7 @@ export async function POST(request: Request) {
       cashUsdValue,
       totalUsdValue: positionsUsdValue + cashUsdValue,
       totalPnlUsd: items.reduce((s, p) => s + (p.pnlUsd ?? 0), 0),
+      apiConfigured: apiConfigured[broker],
       apiError:
         broker === 'longport' && longportCreds
           ? longportError
@@ -336,6 +345,10 @@ export async function POST(request: Request) {
   return Response.json(
     {
       brokers,
+      underlyingQuotes: [...underlyingKeys].flatMap(key => {
+        const quote = quoteMap.get(key);
+        return quote && quote.price > 0 && Number.isFinite(quote.price) ? [quote] : [];
+      }),
       fx,
       lastUpdated: new Date().toISOString(),
       dataQuality: {

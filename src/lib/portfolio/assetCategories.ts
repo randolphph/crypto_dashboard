@@ -1,7 +1,7 @@
 import { CHART_SERIES, assetCategoryColor } from '@/lib/theme/colors';
 import type { AssetBalance } from '@/types/common';
-import { BROKER_LABEL, type StocksData, type StockBroker, type StockMarket } from '@/types/stocks';
-import type { WalletBalance } from '@/types/onchain';
+import { BROKER_LABEL, type EnrichedPosition, type StocksData, type StockBroker, type StockMarket } from '@/types/stocks';
+import type { DefiProtocolPosition, WalletBalance } from '@/types/onchain';
 import { assetMappingKey, defiCategoryKey, type AssetLocation } from './assetStockMapping';
 import type { ValuedGoldHolding } from '@/types/gold';
 import { optionContract } from '@/lib/stocks/optionContract';
@@ -42,6 +42,9 @@ export interface ClassificationAsset {
   nativeStockSymbol?: string;
   identity?: AssetIdentity;
   aggregateOnly?: boolean;
+  balance?: AssetBalance;
+  stockPosition?: EnrichedPosition;
+  defiPosition?: DefiProtocolPosition;
 }
 interface AssetIdentity { type: 'crypto' | 'stock' | 'option'; key: string; label: string; icon?: AssetIcon }
 export interface AssetIcon { symbol: string; src?: string; market?: StockMarket }
@@ -146,7 +149,7 @@ export interface ClassificationInput {
   customAssets: Array<{ id: string; name: string; value: number }>;
   gold?: ValuedGoldHolding[];
 }
-export function buildClassificationAssets(input: ClassificationInput): ClassificationAsset[] {
+export function buildClassificationAssets(input: ClassificationInput, includePositions = false): ClassificationAsset[] {
   const rows: ClassificationAsset[] = [];
   const add = (row: ClassificationAsset) => { if (Number.isFinite(row.value)) rows.push(row); };
   const reconcile = (start: number, total: number | undefined, id: string, source: string, defaultCategoryId: string) => {
@@ -157,7 +160,7 @@ export function buildClassificationAssets(input: ClassificationInput): Classific
   const balances = (items: AssetBalance[], location: AssetLocation, source: string, cashEligible = true) => {
     for (const balance of items) {
       if (balance.dedupedToDefi) continue;
-      add({ id: balanceCategoryKey(location, balance), label: balance.stockSymbol ? `${balance.asset} → ${balance.stockSymbol}` : balance.asset, icon: { symbol: balance.stockSymbol ?? balance.asset, src: balance.logo, market: balance.stockSymbol && !balance.logo ? 'US' : undefined }, source, location: location.source === 'binance' ? 'Binance' : location.source === 'okx' ? 'OKX' : '链上', value: balance.usdValue, defaultCategoryId: defaultBalanceCategory(balance, cashEligible), identity: balance.stockSymbol ? stockIdentity('US', balance.stockSymbol) : cryptoIdentity(balance) });
+      add({ id: balanceCategoryKey(location, balance), label: balance.stockSymbol ? `${balance.asset} → ${balance.stockSymbol}` : balance.asset, icon: { symbol: balance.stockSymbol ?? balance.asset, src: balance.logo, market: balance.stockSymbol && !balance.logo ? 'US' : undefined }, source, location: location.source === 'binance' ? 'Binance' : location.source === 'okx' ? 'OKX' : '链上', value: balance.usdValue, defaultCategoryId: defaultBalanceCategory(balance, cashEligible), identity: balance.stockSymbol ? stockIdentity('US', balance.stockSymbol) : cryptoIdentity(balance), ...(includePositions ? { balance } : {}) });
     }
   };
   if (input.binance && input.binance.configured !== false) {
@@ -174,7 +177,7 @@ export function buildClassificationAssets(input: ClassificationInput): Classific
   for (const wallet of input.onchain ?? []) {
     const start = rows.length;
     balances(wallet.balances, { source: 'onchain', walletId: wallet.walletId }, wallet.walletName);
-    for (const protocol of wallet.defiPositions ?? []) add({ id: defiCategoryKey(wallet.walletId, protocol.platformId, protocol.chainId), label: `${protocol.platformName} · ${protocol.network}`, ...(protocol.platformLogo ? { icon: { symbol: protocol.platformName, src: protocol.platformLogo } } : {}), source: wallet.walletName, location: '链上', value: protocol.totalUsdValue, defaultCategoryId: 'crypto' });
+    for (const protocol of wallet.defiPositions ?? []) add({ id: defiCategoryKey(wallet.walletId, protocol.platformId, protocol.chainId), label: `${protocol.platformName} · ${protocol.network}`, ...(protocol.platformLogo ? { icon: { symbol: protocol.platformName, src: protocol.platformLogo } } : {}), source: wallet.walletName, location: '链上', value: protocol.totalUsdValue, defaultCategoryId: 'crypto', ...(includePositions ? { defiPosition: protocol } : {}) });
     reconcile(start, wallet.totalUsdValue, `wallet:${wallet.walletId}:adjustment`, wallet.walletName, 'crypto');
   }
   for (const broker of input.stocks?.brokers ?? []) {
@@ -199,7 +202,7 @@ export function buildClassificationAssets(input: ClassificationInput): Classific
           : ['option', broker.broker, p.id]),
         label: displayLabel ?? `${p.symbol} · ${p.name || '期权'}`,
       } : stock;
-      add({ id: stockCategoryKey(broker.broker, p.id), label: `${p.symbol}${p.name || p.quoteName ? ` · ${p.name || p.quoteName}` : ''}`, displayLabel, icon: p.market ? { symbol: contract?.underlying ?? p.symbol, market: p.market } : undefined, source: BROKER_LABEL[broker.broker], value: p.marketValueUsd, defaultCategoryId: defaultStockCategory(p.symbol, p.kind, p.market), nativeStockSymbol: p.market === 'US' ? p.symbol : undefined, identity });
+      add({ id: stockCategoryKey(broker.broker, p.id), label: `${p.symbol}${p.name || p.quoteName ? ` · ${p.name || p.quoteName}` : ''}`, displayLabel, icon: p.market ? { symbol: contract?.underlying ?? p.symbol, market: p.market } : undefined, source: BROKER_LABEL[broker.broker], value: p.marketValueUsd, defaultCategoryId: defaultStockCategory(p.symbol, p.kind, p.market), nativeStockSymbol: p.market === 'US' ? p.symbol : undefined, identity, ...(includePositions ? { stockPosition: p } : {}) });
     }
     for (const c of broker.cash) add({ id: stockCashCategoryKey(broker.broker, c.id), label: `${c.currency} 现金`, source: BROKER_LABEL[broker.broker], value: c.amountUsd, defaultCategoryId: 'cash' });
     reconcile(start, broker.totalUsdValue, `stock:${broker.broker}:adjustment`, BROKER_LABEL[broker.broker], 'stocks');
@@ -207,6 +210,7 @@ export function buildClassificationAssets(input: ClassificationInput): Classific
   for (const bank of input.banks) add({ id: bankCategoryKey(bank.id), label: `${bank.bank} ${bank.currency}`, source: '银行', value: bank.valueUsd, defaultCategoryId: 'cash' });
   for (const asset of input.customAssets) add({ id: customCategoryKey(asset.id), label: asset.name, source: '自定义资产', value: asset.value });
   for (const holding of input.gold ?? []) if (holding.valueUsd !== null) add({ id: goldCategoryKey(holding.id), label: holding.name, source: holding.valuationBasis === 'cost' ? '黄金（成本估值）' : ['sina-sge', 'sge-daily'].includes(holding.priceSource ?? '') ? '黄金（上金所 Au99.99）' : '黄金（国际现货估值）', value: holding.valueUsd, defaultCategoryId: GOLD_CATEGORY_ID });
+  if (includePositions) return rows;
   // The same economic asset may be returned in several fragments. Its tag
   // stays stable and its valuation is included exactly once per fragment.
   const unique = new Map<string, ClassificationAsset>();
