@@ -2,8 +2,7 @@ import type { AllocationHolding, AllocationTarget, HoldingQuantity } from './der
 import {
   buildClassificationAssets,
   resolveAssetCategory,
-  resolveCryptoSymbol,
-  resolveUsStockSymbol,
+  resolveCategoryAssetDisplay,
   type CategoryConfiguration,
   type ClassificationAsset,
   type ClassificationInput,
@@ -18,8 +17,12 @@ export const CRYPTO_SECTORS = ['BTC', '山寨币'] as const;
 export type CryptoSector = typeof CRYPTO_SECTORS[number];
 
 const BTC_SYMBOLS = new Set(['BTC', 'WBTC', 'CBBTC', 'BTCB', 'TBTC']);
-const MSTR_TOKENS = new Set(['MSTRX', 'MSTRON']);
-export const MSTR_EQUITY_ID = 'stock:US:MSTR';
+const MSTR_EQUITY_ID = 'stock:US:MSTR';
+
+export interface CryptoCategoryAsset {
+  asset: ClassificationAsset;
+  display: ReturnType<typeof resolveCategoryAssetDisplay>;
+}
 
 function isBtcDeribitAccount(data?: Partial<DeribitData>): boolean {
   if (!data || data.configured === false) return false;
@@ -45,53 +48,33 @@ export function isBtcAssetSymbol(symbol: string): boolean {
   return BTC_SYMBOLS.has(symbol.trim().toUpperCase());
 }
 
-export function isMstrAsset(asset: ClassificationAsset, config: CategoryConfiguration): boolean {
-  const stockSymbol = resolveUsStockSymbol(config, asset.id, asset.nativeStockSymbol, asset.defaultCategoryId);
-  const tokenIdentity = asset.identity?.type === 'crypto' ? asset.identity : undefined;
-  return asset.stockPosition ? isMstrPosition(asset.stockPosition) :
-    isMstrTicker(asset.balance?.stockSymbol) || isMstrTicker(asset.defiPosition?.stockSymbol) ||
-    isMstrTicker(stockSymbol) || MSTR_TOKENS.has(tokenIdentity?.label ?? '');
+export function isMstrAsset({ asset, display }: CryptoCategoryAsset): boolean {
+  return asset.stockPosition ? isMstrPosition(asset.stockPosition) : display.cryptoSymbol === 'MSTR';
 }
 
-function targetFor(asset: ClassificationAsset, config: CategoryConfiguration, deribitIsBtc: boolean): AllocationTarget | undefined {
-  const category = resolveAssetCategory(config, asset.id, asset.defaultCategoryId);
-  const tokenIdentity = asset.identity?.type === 'crypto' ? asset.identity : undefined;
-  const mstr = isMstrAsset(asset, config);
-  if (category !== CRYPTO_CATEGORY_ID && !mstr) return undefined;
-  if (asset.aggregateOnly && asset.id !== 'deribit:equity') return undefined;
+export function selectCryptoCategoryAssets(input: ClassificationInput, config: CategoryConfiguration): CryptoCategoryAsset[] {
+  if (!config.categories.some(category => category.id === CRYPTO_CATEGORY_ID)) return [];
+  return buildClassificationAssets(input, true)
+    .filter(asset => resolveAssetCategory(config, asset.id, asset.defaultCategoryId) === CRYPTO_CATEGORY_ID)
+    .map(asset => ({ asset, display: resolveCategoryAssetDisplay(asset, config) }));
+}
 
-  if (asset.identity?.type === 'option' && asset.stockPosition) return {
-    id: asset.identity.key,
-    symbol: asset.identity.label,
-    iconSymbol: mstr ? 'MSTR' : asset.icon?.symbol,
-    market: asset.stockPosition.market,
-    sector: mstr ? 'BTC' : '山寨币',
-  };
-  if (mstr) return { id: MSTR_EQUITY_ID, symbol: 'MSTR', market: 'US', sector: 'BTC' };
-  if (asset.stockPosition) return {
-    id: asset.identity?.key ?? asset.id,
-    symbol: asset.stockPosition.symbol,
-    market: asset.stockPosition.market,
-    sector: '山寨币',
-  };
-  const mappedSymbol = resolveCryptoSymbol(config, asset.id, asset.defaultCategoryId);
-  const symbol = mappedSymbol ?? tokenIdentity?.label;
-  if (symbol) return {
-    id: mappedSymbol ? JSON.stringify(['crypto', mappedSymbol]) : tokenIdentity?.key ?? asset.id,
-    symbol,
-    market: 'CRYPTO',
-    sector: isBtcAssetSymbol(symbol) ? 'BTC' : '山寨币',
-    iconSrc: mappedSymbol && mappedSymbol !== asset.identity?.label ? undefined : asset.icon?.src,
-  };
+function targetFor(group: CryptoCategoryAsset[], deribitIsBtc: boolean, mstrGroupKey?: string): AllocationTarget {
+  const { asset, display } = group[0];
+  const stock = group.find(row => row.asset.stockPosition)?.asset.stockPosition;
   const tokens = asset.defiPosition?.positions.flatMap(position => position.tokens)
     .filter(token => token.amount !== 0 || token.usdValue !== 0);
   const isBtcProtocol = tokens?.length && tokens.every(token => isBtcAssetSymbol(token.symbol));
+  const isDeribit = asset.id === 'deribit:equity';
+  const isBtcGroup = group.some(isMstrAsset) || (display.identity?.type === 'crypto' && isBtcAssetSymbol(display.label)) || isBtcProtocol || (isDeribit && deribitIsBtc);
+  const symbol = asset.aggregateOnly && !display.identity ? isDeribit ? 'Deribit' : `${asset.source} · ${asset.label}` : display.label;
   return {
-    id: asset.id,
-    symbol: asset.id === 'deribit:equity' ? 'Deribit' : asset.label,
-    market: 'CRYPTO',
-    sector: isBtcProtocol || (asset.id === 'deribit:equity' && deribitIsBtc) ? 'BTC' : '山寨币',
-    iconSrc: asset.icon?.src,
+    id: mstrGroupKey === display.key ? MSTR_EQUITY_ID : display.identity?.key ?? asset.id,
+    symbol,
+    market: stock?.market ?? display.icon?.market ?? 'CRYPTO',
+    sector: isBtcGroup ? 'BTC' : '山寨币',
+    iconSrc: display.icon?.src,
+    iconSymbol: stock?.kind === 'option' ? asset.icon?.symbol : undefined,
   };
 }
 
@@ -132,31 +115,34 @@ function positionDetails(asset: ClassificationAsset, target: AllocationTarget): 
   };
 }
 
-type ClassificationSources = Omit<ClassificationInput, 'banks' | 'gold' | 'deribit'> & {
-  deribit?: Partial<DeribitData>;
-};
-
 export function deriveCryptoHoldings(
-  input: ClassificationSources,
-  config: CategoryConfiguration
+  assets: CryptoCategoryAsset[],
+  deribit?: Partial<DeribitData>,
 ): AllocationHolding[] {
-  const groups = new Map<string, { target: AllocationTarget; assets: ClassificationAsset[] }>();
-  const deribitIsBtc = isBtcDeribitAccount(input.deribit);
-  for (const asset of buildClassificationAssets({ ...input, banks: [], gold: undefined }, true)) {
+  const groups = new Map<string, CryptoCategoryAsset[]>();
+  const deribitIsBtc = isBtcDeribitAccount(deribit);
+  for (const row of assets) {
+    const { asset, display } = row;
     if (asset.value === 0 && !asset.balance?.amount && !asset.stockPosition?.shares) continue;
-    const target = targetFor(asset, config, deribitIsBtc);
-    if (!target) continue;
-    const group = groups.get(target.id);
-    if (group) group.assets.push(asset);
-    else groups.set(target.id, { target, assets: [asset] });
+    const group = groups.get(display.key);
+    if (group) group.push(row);
+    else groups.set(display.key, [row]);
   }
-  return [...groups.values()].map(({ target, assets }) => {
+  // Existing MSTR limits follow the explicitly linked group, or the standalone equity.
+  const entries = [...groups.entries()];
+  const mstrGroupKey = entries.find(([, group]) => group[0].display.cryptoSymbol === 'MSTR')?.[0] ??
+    entries.find(([, group]) => group.some(({ asset }) => {
+      const stock = asset.stockPosition;
+      return stock && stock.kind !== 'option' && isMstrPosition(stock);
+    }))?.[0];
+  return entries.map(([, group]) => {
+    const target = targetFor(group, deribitIsBtc, mstrGroupKey);
     const quantities = new Map<string, HoldingQuantity>();
     let currentValue = 0, absoluteValue = 0, quoteValue = 0, quoteQuantity = 0;
     let knownCost = 0, knownCostQuantity = 0, knownPnl = 0, absoluteBasis = 0;
     let costComplete = true, pnlComplete = true, valuationIncomplete = false;
     let stock: ClassificationAsset['stockPosition'];
-    for (const asset of assets) {
+    for (const { asset } of group) {
       currentValue += asset.value;
       absoluteValue += Math.abs(asset.value);
       const p = asset.stockPosition;
@@ -195,7 +181,7 @@ export function deriveCryptoHoldings(
       currentValue,
       absoluteValue,
       quantities: [...quantities.values()],
-      holdingSources: [...new Set(assets.map(asset => asset.source))],
+      holdingSources: [...new Set(group.map(({ asset }) => asset.source))],
       livePrice: stock?.price ?? (quoteQuantity > 0 ? quoteValue / quoteQuantity : null),
       priceUpdatedAt: stock?.priceUpdatedAt ?? null,
       priceSource: stock?.priceSource,

@@ -1,9 +1,9 @@
 import Decimal from 'decimal.js';
-import { buildClassificationAssets, type CategoryConfiguration, type ClassificationInput } from '@/lib/portfolio/assetCategories';
 import { optionContract } from '@/lib/stocks/optionContract';
 import type { DeribitData } from '@/types/deribit';
+import type { StocksData } from '@/types/stocks';
 import type { DeribitBtcAccount, DeribitBtcOption, ExposurePosition, PortfolioExposureInput } from '@/types/portfolioExposure';
-import { isBtcAssetSymbol, isMstrAsset, isMstrPosition } from './cryptoHoldings';
+import { isBtcAssetSymbol, isMstrAsset, isMstrPosition, type CryptoCategoryAsset } from './cryptoHoldings';
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const positive = (n: unknown): n is number => finite(n) && n > 0;
@@ -43,18 +43,19 @@ export function normalizeDeribitExposure(data: Partial<DeribitData>): DeribitBtc
   };
 }
 
-export function buildPortfolioExposureInput({ input, config, btcQuote, totalAssetsUsd, asOf, unavailableAccounts }: {
-  input: ClassificationInput & { deribit?: Partial<DeribitData> };
-  config: CategoryConfiguration;
+export function buildPortfolioExposureInput({ assets, stocks, deribit, btcQuote, totalAssetsUsd, asOf, unavailableAccounts }: {
+  assets: CryptoCategoryAsset[];
+  stocks?: StocksData;
+  deribit?: Partial<DeribitData>;
   btcQuote?: number;
   totalAssetsUsd: number | null;
   asOf: number;
   unavailableAccounts: string[];
 }): PortfolioExposureInput {
-  const assets = buildClassificationAssets(input, true);
   const positions: ExposurePosition[] = [];
   let fallbackBtcPrice: number | undefined;
-  for (const [index, asset] of assets.entries()) {
+  for (const [index, row] of assets.entries()) {
+    const { asset } = row;
     if (asset.aggregateOnly) continue;
     const balance = asset.balance;
     const stock = asset.stockPosition;
@@ -62,7 +63,7 @@ export function buildPortfolioExposureInput({ input, config, btcQuote, totalAsse
     const id = `${asset.id}:${index}`;
     const account = protocol ? `${asset.source} · ${protocol.platformName}` : asset.source;
 
-    if (isMstrAsset(asset, config)) {
+    if (isMstrAsset(row)) {
       if (stock?.kind === 'option' && stock.shares !== 0) {
         const contract = optionContract(stock);
         positions.push({
@@ -97,14 +98,13 @@ export function buildPortfolioExposureInput({ input, config, btcQuote, totalAsse
     }));
   }
 
-  const deribit = input.deribit;
-  const deribitAccount = deribit && normalizeDeribitExposure(deribit);
+  const deribitAccount = deribit && assets.some(({ asset }) => asset.id === 'deribit:equity') ? normalizeDeribitExposure(deribit) : undefined;
   const btcPriceUsd = positive(btcQuote) ? btcQuote : [deribit?.prices?.BTC,
     deribit?.positions?.find(row => /^BTC(?:_USDC|_USDT)?-/i.test(row.instrument_name) && positive(row.index_price))?.index_price,
     fallbackBtcPrice].find(positive) ?? null;
-  const mstrQuote = input.stocks?.underlyingQuotes?.find(quote => quote.market === 'US' && quote.symbol === 'MSTR' && positive(quote.price));
-  const mstrStock = assets.map(asset => asset.stockPosition)
-    .find(stock => stock && stock.kind !== 'option' && isMstrPosition(stock) && positive(stock.price));
+  const mstrQuote = stocks?.underlyingQuotes?.find(quote => quote.market === 'US' && quote.symbol === 'MSTR' && positive(quote.price));
+  const mstrStock = stocks?.brokers.flatMap(broker => broker.positions)
+    .find(stock => stock.kind !== 'option' && isMstrPosition(stock) && positive(stock.price));
 
   return {
     positions, asOf, totalAssetsUsd, unavailableAccounts, btcPriceUsd, mstrPriceUsd: mstrQuote?.price ?? mstrStock?.price ?? null,

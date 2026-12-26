@@ -54,7 +54,7 @@ export function FundingOverview({
           </span>
         </button>
       <Stat
-        label={`已有 ${portfolio} 仓位`}
+        label={portfolio === 'Crypto' ? '加密资产总额' : '已有 AI 仓位'}
         value={hidden ? '****' : fmtUsd(funding.aiCurrentTotal)}
         sub={`占总资产 ${percentHidden ? '**%' : sharePct}`}
       />

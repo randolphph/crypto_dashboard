@@ -5,7 +5,8 @@ import { createTsLoader } from './helpers/loadTs.mjs';
 const load = createTsLoader();
 const { calculatePortfolioExposure, estimateEquityOptionDelta } = load('lib/accumulation/calculatePortfolioExposure.ts');
 const { buildPortfolioExposureInput } = load('lib/accumulation/portfolioExposureInput.ts');
-const { DEFAULT_ASSET_CATEGORIES } = load('lib/portfolio/assetCategories.ts');
+const { selectCryptoCategoryAssets } = load('lib/accumulation/cryptoHoldings.ts');
+const { DEFAULT_ASSET_CATEGORIES, balanceCategoryKey, stockCategoryKey } = load('lib/portfolio/assetCategories.ts');
 
 const asOf = Date.UTC(2026, 11, 8);
 const expiry = asOf + 365 * 864e5;
@@ -126,8 +127,13 @@ test('shared dashboard data retains distinct account rows and normalizes Deribit
       brokers: [{ broker: 'ibkr', positions: [stock, option], cash: [], totalUsdValue: 44370 }] },
     banks: [], customAssets: [],
   };
-  const config = { categories: DEFAULT_ASSET_CATEGORIES, assignments: {}, redirects: {}, defaultCategoryId: 'cash' };
-  const data = buildPortfolioExposureInput({ input, config, asOf, totalAssetsUsd: 200000, btcQuote: 100000, unavailableAccounts: [] });
+  const config = { categories: DEFAULT_ASSET_CATEGORIES, assignments: {
+    [stockCategoryKey('ibkr', stock.id)]: 'crypto', [stockCategoryKey('ibkr', option.id)]: 'crypto',
+  }, redirects: {}, defaultCategoryId: 'cash' };
+  const data = buildPortfolioExposureInput({
+    assets: selectCryptoCategoryAssets(input, config), stocks: input.stocks, deribit: input.deribit,
+    asOf, totalAssetsUsd: 200000, btcQuote: 100000, unavailableAccounts: [],
+  });
   assert.equal(data.btcPriceUsd, 100000);
   assert.equal(data.mstrPriceUsd, 200);
   assert.deepEqual(data.positions.map(position => position.account), ['OKX', '钱包', 'IBKR', 'IBKR']);
@@ -136,6 +142,32 @@ test('shared dashboard data retains distinct account rows and normalizes Deribit
   assert.deepEqual(result.rows.slice(-2).map(row => [row.delta, row.marketEquivalent.btc]), [[1, .5], [-.95, -1.33]]);
   assert.equal(result.marketEquivalent.btc, .79);
   assert.equal(result.betaAdjusted.btc, 1.1);
+});
+
+test('BTC exposure follows dashboard category changes for BTC, XMSTR and Deribit', () => {
+  const btc = { asset: 'BTC', amount: 1, usdValue: 100000 };
+  const stockToken = { asset: 'XMSTR', amount: 5, usdValue: 1000 };
+  const input = {
+    okx: { balances: [btc, stockToken] },
+    deribit: { totalUsdValue: 50000, accountSummaries: [{ currency: 'BTC', equity: .5, options_value: 0 }], positions: [] },
+    banks: [], customAssets: [],
+  };
+  const config = { categories: DEFAULT_ASSET_CATEGORIES, assignments: {
+    [balanceCategoryKey({ source: 'okx' }, btc)]: 'cash', 'deribit:equity': 'cash',
+  }, redirects: {}, defaultCategoryId: 'cash', cryptoSymbols: {} };
+  const calculate = () => calculatePortfolioExposure(buildPortfolioExposureInput({
+    assets: selectCryptoCategoryAssets(input, config), deribit: input.deribit,
+    btcQuote: 100000, totalAssetsUsd: 151000, asOf, unavailableAccounts: [],
+  }));
+  assert.equal(calculate().rows.length, 0);
+  const xmstrId = balanceCategoryKey({ source: 'okx' }, stockToken);
+  config.cryptoSymbols[xmstrId] = 'MSTR';
+  const exposure = calculate();
+  assert.deepEqual(exposure.rows.map(row => row.symbol), ['XMSTR']);
+  assert.equal(exposure.marketEquivalent.usd, 1000);
+  assert.equal(exposure.betaAdjusted.usd, 1500);
+  config.assignments[xmstrId] = 'us-stocks';
+  assert.equal(calculate().rows.length, 0);
 });
 
 test('optional OPRA lookup batches only MSTR contracts and omits stale or unavailable greeks', async () => {

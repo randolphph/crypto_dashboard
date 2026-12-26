@@ -98,6 +98,23 @@ function cryptoIdentity(balance: AssetBalance): AssetIdentity {
     : ['crypto', symbol];
   return { type: 'crypto', key: JSON.stringify(key), label: symbol };
 }
+
+export function resolveCategoryAssetDisplay(asset: ClassificationAsset, config: CategoryConfiguration) {
+  const stockSymbol = resolveUsStockSymbol(config, asset.id, asset.nativeStockSymbol, asset.defaultCategoryId);
+  const cryptoSymbol = asset.identity?.type === 'option' ? undefined : resolveCryptoSymbol(config, asset.id, asset.defaultCategoryId);
+  const identity = cryptoSymbol
+    ? { type: 'crypto' as const, key: JSON.stringify(['crypto', cryptoSymbol]), label: cryptoSymbol, icon: { symbol: cryptoSymbol } }
+    : stockSymbol && asset.identity?.type !== 'option' ? stockIdentity('US', stockSymbol) : asset.identity;
+  const icon: AssetIcon | undefined = cryptoSymbol ? { symbol: cryptoSymbol } : asset.icon ?? (stockSymbol ? { symbol: stockSymbol, market: 'US' } : undefined);
+  return {
+    key: identity?.key ?? JSON.stringify(['source', asset.label, asset.source]),
+    identity,
+    cryptoSymbol,
+    label: identity?.label ?? asset.displayLabel ?? asset.label,
+    icon,
+  };
+}
+
 export function aggregateAssetCategories(assets: ClassificationAsset[], config: CategoryConfiguration): CategoryBucket[] {
   const buckets = new Map(config.categories.map((entry) => [entry.id, { id: entry.id, label: entry.name, color: assetCategoryColor(entry), value: 0, details: [] } as CategoryBucket]));
   const details = new Map<string, Map<string, AssetCategoryDetail>>();
@@ -107,14 +124,10 @@ export function aggregateAssetCategories(assets: ClassificationAsset[], config: 
     if (!bucket) continue;
     bucket.value += asset.value;
     const label = `${asset.label} · ${asset.source}`;
-    const stockSymbol = resolveUsStockSymbol(config, asset.id, asset.nativeStockSymbol, asset.defaultCategoryId);
-    const cryptoSymbol = asset.identity?.type === 'option' ? undefined : resolveCryptoSymbol(config, asset.id, asset.defaultCategoryId);
-    const identity = asset.identity?.type === 'option' ? asset.identity : cryptoSymbol ? { type: 'crypto' as const, key: JSON.stringify(['crypto', cryptoSymbol]), label: cryptoSymbol, icon: { symbol: cryptoSymbol } } : stockSymbol ? stockIdentity('US', stockSymbol) : asset.identity;
-    const key = identity?.key ?? JSON.stringify(['source', asset.label, asset.source]);
+    const { key, identity, cryptoSymbol, label: assetLabel, icon } = resolveCategoryAssetDisplay(asset, config);
     let byIdentity = details.get(bucket.id);
     if (!byIdentity) { byIdentity = new Map(); details.set(bucket.id, byIdentity); }
     const existing = byIdentity.get(key);
-    const icon = cryptoSymbol ? { symbol: cryptoSymbol } : asset.icon ?? (stockSymbol ? { symbol: stockSymbol, market: 'US' as const } : undefined);
     const location = asset.location ?? asset.source;
     if (existing) {
       existing.value += asset.value;
@@ -126,7 +139,7 @@ export function aggregateAssetCategories(assets: ClassificationAsset[], config: 
       else existing.sources!.push({ label: asset.source, value: asset.value });
       if (!existing.locations!.includes(location)) existing.locations!.push(location);
     } else {
-      const detail: AssetCategoryDetail = { id: key, label, assetLabel: identity?.label ?? asset.displayLabel ?? asset.label, ...(asset.aggregateOnly ? { aggregateOnly: true } : {}), ...((cryptoSymbol ?? asset.displayLabel) ? { displayLabel: cryptoSymbol ?? asset.displayLabel } : {}), ...(icon ? { icon } : {}), value: asset.value, sources: [{ label: asset.source, value: asset.value }], locations: [location] };
+      const detail: AssetCategoryDetail = { id: key, label, assetLabel, ...(asset.aggregateOnly ? { aggregateOnly: true } : {}), ...((cryptoSymbol ?? asset.displayLabel) ? { displayLabel: cryptoSymbol ?? asset.displayLabel } : {}), ...(icon ? { icon } : {}), value: asset.value, sources: [{ label: asset.source, value: asset.value }], locations: [location] };
       bucket.details.push(detail); byIdentity.set(key, detail);
     }
   }

@@ -6,7 +6,7 @@ import { Bitcoin } from 'lucide-react';
 import { usePortfolioData } from '@/hooks/usePortfolioData';
 import { useCryptoAllocationStore } from '@/stores/cryptoAllocationStore';
 import { useAssetCategoryStore } from '@/stores/assetCategoryStore';
-import { CRYPTO_SECTORS, deriveCryptoHoldings, MSTR_EQUITY_ID, type CryptoSector } from '@/lib/accumulation/cryptoHoldings';
+import { CRYPTO_SECTORS, deriveCryptoHoldings, selectCryptoCategoryAssets, type CryptoSector } from '@/lib/accumulation/cryptoHoldings';
 import { buildPortfolioExposureInput } from '@/lib/accumulation/portfolioExposureInput';
 import { calculatePortfolioExposure } from '@/lib/accumulation/calculatePortfolioExposure';
 import { deriveFunding, rollupSectors, sectorSliceValue } from '@/lib/accumulation/derive';
@@ -41,8 +41,8 @@ export function CryptoAllocationView() {
     if (next) setSelectedSector(previous => previous === next ? null : next);
   };
 
-  const baseHoldings = useMemo(() => deriveCryptoHoldings(classificationInput, categories), [classificationInput, categories]);
-  const mstrQuote = stocks.data?.underlyingQuotes?.find(quote => quote.market === 'US' && quote.symbol === 'MSTR');
+  const cryptoAssets = useMemo(() => selectCryptoCategoryAssets(classificationInput, categories), [classificationInput, categories]);
+  const baseHoldings = useMemo(() => deriveCryptoHoldings(cryptoAssets, deribit.data), [cryptoAssets, deribit.data]);
   const btcQuote = useQuery({
     queryKey: ['crypto-reference-price', 'BTC'],
     queryFn: async () => {
@@ -60,15 +60,12 @@ export function CryptoAllocationView() {
     const holdings = baseHoldings.map(row => {
       const target = { ...row.target, positionLimitShare: byId.get(row.target.id)?.positionLimitShare };
       remainingLimits.delete(target.id);
-      return target.id === MSTR_EQUITY_ID && row.livePrice === null && mstrQuote && mstrQuote.price > 0
-        ? { ...row, target, livePrice: mstrQuote.price, priceUpdatedAt: mstrQuote.priceUpdatedAt ?? null, priceSource: mstrQuote.priceSource,
-          priceStatus: mstrQuote.priceStatus, changePct: mstrQuote.changePct ?? null }
-        : { ...row, target };
+      return { ...row, target };
     });
     const settingsTargets = holdings.map(row => row.target);
     for (const id of remainingLimits) settingsTargets.push(byId.get(id)!);
     return { holdings, settingsTargets };
-  }, [baseHoldings, limits, mstrQuote]);
+  }, [baseHoldings, limits]);
   const rollups = useMemo(() => {
     const bySector = new Map(rollupSectors(holdings).map(row => [row.sector, row]));
     return CRYPTO_SECTORS.map(sector => bySector.get(sector) ?? { sector, currentValue: 0, members: [] });
@@ -101,12 +98,12 @@ export function CryptoAllocationView() {
       ...(stocks.data?.brokers ?? []).flatMap(broker => broker.apiError ? [BROKER_LABEL[broker.broker]] : []),
     ].filter((value): value is string => typeof value === 'string');
     const input = buildPortfolioExposureInput({
-      input: classificationInput, config: categories, btcQuote: btcQuote.data ?? undefined,
+      assets: cryptoAssets, stocks: stocks.data, deribit: deribit.data, btcQuote: btcQuote.data ?? undefined,
       totalAssetsUsd: availablePortfolioUsd, asOf, unavailableAccounts,
     });
     return calculatePortfolioExposure({ ...input, betaEnabled: betaMode !== 'off', mstrBeta: betaMode === 'custom' ? customBeta : undefined });
-  }, [classificationInput, categories, btcQuote.data, availablePortfolioUsd, asOf, binanceUnavailable, okxUnavailable,
-    onchainUnavailable, deribitUnavailable, stocksUnavailable, stocks.data, betaMode, customBeta]);
+  }, [cryptoAssets, btcQuote.data, availablePortfolioUsd, asOf, binanceUnavailable, okxUnavailable,
+    onchainUnavailable, deribitUnavailable, stocksUnavailable, stocks.data, deribit.data, betaMode, customBeta]);
 
   return (
     <div className="space-y-6">
