@@ -7,15 +7,30 @@ export interface PortfolioSnapshot {
   warnings?: string[];
 }
 
+export interface TimeWeightedReturnPoint {
+  timestamp: number;
+  rate: number;
+  estimated: boolean;
+}
+
 export function calculateTimeWeightedReturn(
   orderedSnapshots: readonly PortfolioSnapshot[],
   orderedCashFlows: readonly Pick<CashFlowEvent, 'timestamp' | 'type' | 'amount'>[],
 ): { rate: number; estimated: boolean } | null {
+  const last = timeWeightedReturnSeries(orderedSnapshots, orderedCashFlows)?.at(-1);
+  return last ? { rate: last.rate, estimated: last.estimated } : null;
+}
+
+export function timeWeightedReturnSeries(
+  orderedSnapshots: readonly PortfolioSnapshot[],
+  orderedCashFlows: readonly Pick<CashFlowEvent, 'timestamp' | 'type' | 'amount'>[],
+): TimeWeightedReturnPoint[] | null {
   if (orderedSnapshots.length < 2) return null;
 
   let flowIndex = 0;
   let growth = 1;
   let estimated = orderedSnapshots[0].quality === 'estimated';
+  const points = [{ timestamp: orderedSnapshots[0].timestamp, rate: 0, estimated }];
   for (let index = 1; index < orderedSnapshots.length; index++) {
     const opening = orderedSnapshots[index - 1];
     const closing = orderedSnapshots[index];
@@ -41,9 +56,11 @@ export function calculateTimeWeightedReturn(
     const factor = 1 + (closing.value - opening.value - netFlow) / investedCapital;
     if (!Number.isFinite(factor) || factor < 0) return null;
     growth *= factor;
+    if (!Number.isFinite(growth)) return null;
     estimated ||= closing.quality === 'estimated';
+    points.push({ timestamp: closing.timestamp, rate: growth - 1, estimated });
   }
-  return Number.isFinite(growth) ? { rate: growth - 1, estimated } : null;
+  return points;
 }
 
 export interface HistorySource {

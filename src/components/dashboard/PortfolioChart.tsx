@@ -23,7 +23,8 @@ import {
   type TradeDayBucket,
 } from '@/stores/tradeStore';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
-import { calculateTimeWeightedReturn, exportHistoryCsv, parseHistoryCsv, type HistoryRecording } from '@/lib/portfolio/history';
+import { exportHistoryCsv, parseHistoryCsv, timeWeightedReturnSeries, type HistoryRecording } from '@/lib/portfolio/history';
+import { BenchmarkSettings, PortfolioBenchmarkComparison } from './PortfolioBenchmark';
 
 const RANGES = [
   { id: 'hour', label: '小时', ms: 60 * 60 * 1000 },
@@ -143,10 +144,11 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
       .sort((a, b) => a.timestamp - b.timestamp);
   }, [snapshots, range]);
 
-  const timeWeightedReturn = useMemo(
-    () => calculateTimeWeightedReturn(visibleSnapshots, cashFlowEvents),
+  const portfolioReturns = useMemo(
+    () => timeWeightedReturnSeries(visibleSnapshots, cashFlowEvents),
     [visibleSnapshots, cashFlowEvents],
   );
+  const timeWeightedReturn = portfolioReturns?.at(-1);
 
   const data = useMemo<ChartPoint[]>(() => {
     const base = visibleSnapshots;
@@ -226,6 +228,7 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
     return (
       <div className="mt-4">
         {recordingNotice}
+        <div className="mb-2 flex justify-end"><BenchmarkSettings /></div>
         <div className="flex items-center justify-center rounded-lg border border-dashed p-6 text-sm text-muted-foreground">数据记录中，至少需要两个数据点才能生成图表</div>
       </div>
     );
@@ -299,7 +302,8 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BenchmarkSettings />
           <div className="flex gap-1">
             {RANGES.map((r) => (
               <button
@@ -578,6 +582,7 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
           </AreaChart>
         </ResponsiveContainer>
       )}
+      {!percentHidden && <PortfolioBenchmarkComparison portfolio={portfolioReturns} />}
     </div>
   );
 }
