@@ -192,7 +192,10 @@ export function PortfolioBenchmarkComparison({ portfolio }: {
           </ResponsiveContainer>
         </>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">基准按已完成的 UTC 日线计算美元价格收益，每日按设定权重再平衡，休市沿用最近收盘价。指数收益不含股息。</p>
+      <p className="mt-2 text-xs text-muted-foreground">
+        基准按已完成的 UTC 日线计算美元价格收益，每日按设定权重再平衡，休市沿用最近收盘价。指数收益不含股息。
+        {weights.btc ? 'BTC 优先使用币安 BTC/USDT，按 1 USDT ≈ 1 USD 计算，备用为 Yahoo BTC/USD。' : ''}
+      </p>
     </section>
   );
 }

@@ -1,11 +1,12 @@
 import 'server-only';
 import { fetchWithTimeout } from '@/lib/http/fetch';
-import { utcDay, type DailyClose } from '@/lib/portfolio/benchmark';
+import { DAY_MS, utcDay, type DailyClose } from '@/lib/portfolio/benchmark';
 
 const requestOptions = {
   headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
   next: { revalidate: 3600 },
 };
+const BTC_REQUIRED_CLOSES = 366;
 
 function completedCloses(closes: DailyClose[]): DailyClose[] {
   const today = utcDay(Date.now());
@@ -15,7 +16,7 @@ function completedCloses(closes: DailyClose[]): DailyClose[] {
   return [...byDay].sort(([left], [right]) => left - right);
 }
 
-export async function fetchBenchmarkCloses(
+async function fetchPrimaryCloses(
   symbol: string,
   currency: string,
   source: 'yahoo' | 'tencent',
@@ -47,4 +48,42 @@ export async function fetchBenchmarkCloses(
   } catch {
     return [];
   }
+}
+
+function coversBitcoinRange(closes: DailyClose[], today: number): boolean {
+  return closes.at(-BTC_REQUIRED_CLOSES)?.[0] === today - BTC_REQUIRED_CLOSES &&
+    closes.at(-1)?.[0] === today - 1;
+}
+
+async function fetchBinanceBitcoinCloses(today: number): Promise<DailyClose[]> {
+  const endTime = today * DAY_MS - 1;
+  const url = `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1d&endTime=${endTime}&limit=${BTC_REQUIRED_CLOSES}`;
+  try {
+    const response = await fetchWithTimeout(url, requestOptions, 6_000);
+    if (!response.ok) return [];
+    const rows: unknown = await response.json();
+    if (!Array.isArray(rows)) return [];
+    return completedCloses(rows.flatMap((row): DailyClose[] => {
+      if (!Array.isArray(row) || !Number.isInteger(row[0]) || row[0] % DAY_MS !== 0 ||
+          row[6] !== row[0] + DAY_MS - 1 || row[6] > endTime) return [];
+      return [[utcDay(row[0]), Number(row[4])]];
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchBenchmarkCloses(
+  symbol: string,
+  currency: string,
+  source: 'yahoo' | 'tencent',
+): Promise<DailyClose[]> {
+  if (symbol !== 'BTC-USD') return fetchPrimaryCloses(symbol, currency, source);
+
+  const today = utcDay(Date.now());
+  const binance = await fetchBinanceBitcoinCloses(today);
+  if (coversBitcoinRange(binance, today)) return binance;
+  const yahoo = await fetchPrimaryCloses(symbol, currency, source);
+  if (coversBitcoinRange(yahoo, today) || binance.length === 0) return yahoo;
+  return binance;
 }

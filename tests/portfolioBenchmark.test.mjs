@@ -76,3 +76,42 @@ test('comparison shares the exact first and last portfolio timestamps and keeps 
   assert.ok(Math.abs(comparison.at(-1).portfolioPercent + 1) < 1e-10);
   assert.equal(comparison.at(-1).benchmarkPercent, 0);
 });
+
+test('BTC uses complete Binance UTC closes first and switches entire series to Yahoo when incomplete', async () => {
+  const today = Math.floor(Date.now() / DAY_MS);
+  const first = today - 366;
+  const days = Array.from({ length: 367 }, (_, index) => first + index);
+  const yahoo = {
+    chart: { result: [{
+      meta: { symbol: 'BTC-USD', currency: 'USD' },
+      timestamp: days.map((day) => day * DAY_MS / 1000),
+      indicators: { quote: [{ close: days.map(() => 100) }] },
+    }] },
+  };
+  let binance = days.map((day) => [day * DAY_MS, '200', '201', '199', '200', '1', (day + 1) * DAY_MS - 1]);
+  const requests = [];
+  const { fetchBenchmarkCloses } = createTsLoader({
+    'server-only': {},
+    '@/lib/http/fetch': {
+      fetchWithTimeout: async (url) => {
+        requests.push(url);
+        return Response.json(url.includes('data-api.binance.vision') ? binance : yahoo);
+      },
+    },
+  })('lib/stocks/benchmarkHistory.ts');
+
+  const btc = await fetchBenchmarkCloses('BTC-USD', 'USD', 'yahoo');
+  assert.equal(btc.length, 366);
+  assert.deepEqual(btc.at(-1), [today - 1, 200]);
+  assert.ok(btc.every(([, price]) => price === 200));
+  assert.equal(requests.length, 1);
+  const params = new URL(requests[0]).searchParams;
+  assert.equal(params.get('symbol'), 'BTCUSDT');
+  assert.equal(params.get('endTime'), String(today * DAY_MS - 1));
+
+  binance = binance.filter(([openTime]) => openTime !== (today - 1) * DAY_MS);
+  const fallback = await fetchBenchmarkCloses('BTC-USD', 'USD', 'yahoo');
+  assert.deepEqual(fallback.at(-1), [today - 1, 100]);
+  assert.ok(fallback.every(([, price]) => price === 100));
+  assert.match(requests.at(-1), /finance\.yahoo\.com/);
+});
