@@ -2,9 +2,46 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTsLoader } from './helpers/loadTs.mjs';
 
-const { assessHistoryRecording, shouldRecordHistory, exportHistoryCsv, parseHistoryCsv } = createTsLoader()('lib/portfolio/history.ts');
+const { assessHistoryRecording, shouldRecordHistory, exportHistoryCsv, parseHistoryCsv, calculateTimeWeightedReturn } = createTsLoader()('lib/portfolio/history.ts');
 const source = (patch = {}) => ({ label: '链上钱包', required: true, value: 500, ...patch });
 const assess = (sources, extra = {}) => assessHistoryRecording({ totalValue: 1000, sources, ...extra });
+
+test('time-weighted return compounds before and after cash flows at snapshot boundaries', () => {
+  const result = calculateTimeWeightedReturn(
+    [{ timestamp: 1000, value: 100 }, { timestamp: 2000, value: 210 }, { timestamp: 3000, value: 139 }],
+    [
+      { timestamp: 1000, type: 'deposit', amount: 100 },
+      { timestamp: 2000, type: 'deposit', amount: 100 },
+      { timestamp: 3000, type: 'withdraw', amount: 50 },
+      { timestamp: 4000, type: 'deposit', amount: 500 },
+    ],
+  );
+  assert.ok(Math.abs(result.rate - (1.1 * 0.9 - 1)) < 1e-12);
+  assert.equal(result.estimated, false);
+});
+
+test('cash flows between snapshots are weighted by time invested before compounding', () => {
+  const result = calculateTimeWeightedReturn(
+    [{ timestamp: 1000, value: 100 }, { timestamp: 2000, value: 165 }, { timestamp: 3000, value: 181.5 }],
+    [
+      { timestamp: 1250, type: 'deposit', amount: 100 },
+      { timestamp: 1750, type: 'withdraw', amount: 50 },
+    ],
+  );
+  const expected = (1 + 15 / (100 + 100 * 0.75 - 50 * 0.25)) * 1.1 - 1;
+  assert.ok(Math.abs(result.rate - expected) < 1e-12);
+  assert.equal(result.estimated, true);
+});
+
+test('without cash flows, snapshot estimates propagate and zero or negative bases cannot produce a return', () => {
+  const snapshots = [{ timestamp: 1000, value: 100 }, { timestamp: 2000, value: 125, quality: 'estimated' }];
+  assert.deepEqual(calculateTimeWeightedReturn(snapshots, []), { rate: 0.25, estimated: true });
+  assert.equal(calculateTimeWeightedReturn(snapshots.slice(0, 1), []), null);
+  assert.equal(calculateTimeWeightedReturn([...snapshots, { timestamp: 3000, value: -10 }], []), null);
+  for (const value of [0, -100]) {
+    assert.equal(calculateTimeWeightedReturn([{ timestamp: 1000, value }, snapshots[1]], []), null);
+  }
+});
 
 test('complete valuations and genuine zero sources can record normally', () => {
   assert.equal(assess([source(), source({ label: 'OKX', value: 0 })]).status, 'ready');

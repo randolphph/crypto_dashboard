@@ -1,8 +1,49 @@
+import type { CashFlowEvent } from '@/stores/cashFlowStore';
+
 export interface PortfolioSnapshot {
   timestamp: number;
   value: number;
   quality?: 'estimated';
   warnings?: string[];
+}
+
+export function calculateTimeWeightedReturn(
+  orderedSnapshots: readonly PortfolioSnapshot[],
+  orderedCashFlows: readonly Pick<CashFlowEvent, 'timestamp' | 'type' | 'amount'>[],
+): { rate: number; estimated: boolean } | null {
+  if (orderedSnapshots.length < 2) return null;
+
+  let flowIndex = 0;
+  let growth = 1;
+  let estimated = orderedSnapshots[0].quality === 'estimated';
+  for (let index = 1; index < orderedSnapshots.length; index++) {
+    const opening = orderedSnapshots[index - 1];
+    const closing = orderedSnapshots[index];
+    const elapsed = closing.timestamp - opening.timestamp;
+    if (elapsed <= 0 || opening.value <= 0 || closing.value < 0) return null;
+
+    let netFlow = 0;
+    let weightedFlow = 0;
+    while (flowIndex < orderedCashFlows.length && orderedCashFlows[flowIndex].timestamp <= closing.timestamp) {
+      const flow = orderedCashFlows[flowIndex++];
+      if (flow.timestamp <= opening.timestamp || flow.amount === 0) continue;
+      if (!Number.isFinite(flow.amount) || flow.amount < 0) return null;
+
+      const signedAmount = flow.type === 'deposit' ? flow.amount : -flow.amount;
+      const weight = (closing.timestamp - flow.timestamp) / elapsed;
+      netFlow += signedAmount;
+      weightedFlow += signedAmount * weight;
+      estimated ||= weight > 0;
+    }
+
+    const investedCapital = opening.value + weightedFlow;
+    if (investedCapital <= 0) return null;
+    const factor = 1 + (closing.value - opening.value - netFlow) / investedCapital;
+    if (!Number.isFinite(factor) || factor < 0) return null;
+    growth *= factor;
+    estimated ||= closing.quality === 'estimated';
+  }
+  return Number.isFinite(growth) ? { rate: growth - 1, estimated } : null;
 }
 
 export interface HistorySource {

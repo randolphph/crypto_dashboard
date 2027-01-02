@@ -23,7 +23,7 @@ import {
   type TradeDayBucket,
 } from '@/stores/tradeStore';
 import { usePrivacyFormat } from '@/hooks/usePrivacyFormat';
-import { exportHistoryCsv, parseHistoryCsv, type HistoryRecording } from '@/lib/portfolio/history';
+import { calculateTimeWeightedReturn, exportHistoryCsv, parseHistoryCsv, type HistoryRecording } from '@/lib/portfolio/history';
 
 const RANGES = [
   { id: 'hour', label: '小时', ms: 60 * 60 * 1000 },
@@ -134,13 +134,22 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
     [importSnapshots]
   );
 
-  const data = useMemo<ChartPoint[]>(() => {
+  const visibleSnapshots = useMemo(() => {
     const now = Date.now();
     const rangeMs = RANGES.find((r) => r.id === range)!.ms;
     const cutoff = now - rangeMs;
-    const base: ChartPoint[] = snapshots
+    return snapshots
       .filter((s) => s.timestamp >= cutoff)
       .sort((a, b) => a.timestamp - b.timestamp);
+  }, [snapshots, range]);
+
+  const timeWeightedReturn = useMemo(
+    () => calculateTimeWeightedReturn(visibleSnapshots, cashFlowEvents),
+    [visibleSnapshots, cashFlowEvents],
+  );
+
+  const data = useMemo<ChartPoint[]>(() => {
+    const base = visibleSnapshots;
     if (base.length === 0) return base;
 
     const lo = base[0].timestamp;
@@ -191,7 +200,7 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
     }
     augmented.sort((a, b) => a.timestamp - b.timestamp);
     return augmented;
-  }, [snapshots, range, cashFlowEvents, trades]);
+  }, [visibleSnapshots, cashFlowEvents, trades]);
 
   const lastSnapshot = snapshots.at(-1);
   const recordingNotice = recording.canRecord ? null : (
@@ -224,10 +233,6 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
 
   // Calculate value change
   const change = data.length >= 2 ? data[data.length - 1].value - data[0].value : 0;
-  const changePercent =
-    data.length >= 2 && data[0].value > 0
-      ? ((data[data.length - 1].value - data[0].value) / data[0].value) * 100
-      : 0;
   const isPositive = change >= 0;
 
   // Cash flow within visible range
@@ -236,16 +241,16 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
   const netFlow = netFlowInRange(cashFlowEvents, rangeStart, rangeEnd);
   // Real performance = raw change minus net flow (deposits inflate value, withdrawals deflate it)
   const adjustedChange = change - netFlow;
-  const adjustedChangePercent =
-    data.length >= 2 && data[0].value > 0
-      ? (adjustedChange / data[0].value) * 100
-      : 0;
   const isAdjustedPositive = adjustedChange >= 0;
   const visibleEvents = cashFlowEvents.filter(
     (e) => e.timestamp >= rangeStart && e.timestamp <= rangeEnd
   );
   const visibleBuckets = bucketByDay(visibleEvents);
   const hasFlow = visibleEvents.length > 0;
+  const returnPercent = timeWeightedReturn ? timeWeightedReturn.rate * 100 : null;
+  const formattedReturn = returnPercent === null
+    ? '—'
+    : `${returnPercent > 0 ? '+' : ''}${returnPercent.toFixed(2)}%`;
   const visibleTradeBuckets = bucketTradesByDay(
     trades.filter((t) => t.timestamp >= rangeStart && t.timestamp <= rangeEnd)
   );
@@ -265,10 +270,10 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
       {recordingNotice}
       {!recording.canRecord && data.some((point) => point.quality === 'estimated') ? <p className="mb-2 text-xs text-warning dark:text-warning classic:text-amber-700 classic:dark:text-amber-400">此区间含估算记录，涨跌可能受到缓存或部分数据影响。</p> : null}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-3 text-sm">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           {data.length >= 2 && (
             <span className={isPositive ? 'text-positive classic:text-green-500' : 'text-negative classic:text-red-500'}>
-              {hidden ? '******' : `${isPositive ? '+' : ''}${fmtUsd(change)}`} ({percentHidden ? '**%' : `${isPositive ? '+' : ''}${changePercent.toFixed(2)}%`})
+              {hidden ? '******' : `${isPositive ? '+' : ''}${fmtUsd(change)}`}
             </span>
           )}
           {data.length >= 2 && hasFlow && !percentHidden && (
@@ -280,7 +285,17 @@ export function PortfolioChart({ recording }: { recording: HistoryRecording }) {
               }`}
               title={`已扣除区间内 ${netFlow >= 0 ? '净流入' : '净流出'} ${fmtUsd(Math.abs(netFlow))}`}
             >
-              调整后 {hidden ? '******' : `${isAdjustedPositive ? '+' : ''}${fmtUsd(adjustedChange)}`} ({isAdjustedPositive ? '+' : ''}{adjustedChangePercent.toFixed(2)}%)
+              调整后 {hidden ? '******' : `${isAdjustedPositive ? '+' : ''}${fmtUsd(adjustedChange)}`}
+            </span>
+          )}
+          {visibleSnapshots.length >= 2 && (
+            <span
+              className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
+              title={returnPercent === null
+                ? '部分子区间的净资产或投入资本无法计算有效收益率'
+                : '连乘相邻快照之间的收益率。出入金时点缺少快照时，按资金在子区间内的停留时间加权估算。'}
+            >
+              时间加权收益率{!percentHidden && timeWeightedReturn?.estimated ? '（估算）' : ''} {percentHidden ? '**%' : formattedReturn}
             </span>
           )}
         </div>
